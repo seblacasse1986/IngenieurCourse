@@ -8,6 +8,7 @@ import argparse
 import sys
 import time
 
+from . import commands
 from .engineer import FuelEngineer
 from .irsdk import IbtFile, LiveSdk
 from .spotter import Spotter
@@ -22,8 +23,17 @@ class Race:
         self.spotter = Spotter()
         self.fuel = FuelEngineer()
         self.clock = 0.0
+        self.last = None            # dernière image (pour répondre aux commandes vocales)
+
+    def heard(self, text, lang):
+        """Phrase reconnue au push-to-talk → réponse de l'ingénieur."""
+        key = commands.match(text, lang)
+        self.voice.log(f"[toi] {text or '…'}")
+        reply, params = commands.answer(key, self.last, self.fuel, self.voice.lang) if key else ("not_understood", {})
+        self.voice.say(reply, **params)
 
     def step(self, snap):
+        self.last = snap
         self.clock = snap.get("SessionTime", 0.0)
         for key in self.spotter.update(snap.get("CarLeftRight"), self.clock, snap.get("IsOnTrack", False),
                                        snap.get("Speed", 0.0), snap.get("OnPitRoad", False)):
@@ -57,12 +67,27 @@ def run_live(race):
         snap = sdk.wait()
         on = sdk.connected()
         if on != was:
-            print("iRacing connecté." if on else "iRacing déconnecté, en attente…", flush=True)
+            if on or was is not None:   # pas de « déconnecté » au démarrage
+                print("iRacing connecté." if on else "iRacing déconnecté, en attente…", flush=True)
             if on:
                 race.voice.say("connected")
+            else:
+                race.last = None
             was = on
         if snap is not None:
             race.step(snap)
+
+
+def start_listener(race, a):
+    """Push-to-talk : facultatif (vosk et sounddevice doivent être installés)."""
+    try:
+        from .listen import Listener
+        Listener(a.lang, commands.phrases(a.lang), lambda text: race.heard(text, a.lang),
+                 key=a.ptt, log=race.voice.log).start()
+    except ImportError:
+        print("Commandes vocales désactivées : installer vosk et sounddevice (pip install -r requirements.txt)")
+    except Exception as e:   # micro absent, modèle introuvable…
+        print(f"Commandes vocales désactivées : {e}")
 
 
 def main(argv=None):
@@ -71,6 +96,8 @@ def main(argv=None):
     p.add_argument("--replay", metavar="FICHIER.ibt")
     p.add_argument("--speed", type=float, default=1.0, help="vitesse de la reprise (0 = le plus vite possible)")
     p.add_argument("--mute", action="store_true", help="texte seulement, sans voix")
+    p.add_argument("--ptt", default="E", metavar="TOUCHE", help="touche du push-to-talk (défaut : E)")
+    p.add_argument("--no-ptt", action="store_true", help="sans commandes vocales")
     a = p.parse_args(argv)
     race = Race(None)
     voice = Voice(a.lang, mute=a.mute, log=stamp(race))
@@ -78,6 +105,8 @@ def main(argv=None):
     if not a.mute:
         print(f"Préparation de la voix ({voice.lang})…", flush=True)
         voice.prerender()
+    if not a.no_ptt:
+        start_listener(race, a)
     try:
         run_replay(a.replay, race, a.speed) if a.replay else run_live(race)
     except KeyboardInterrupt:

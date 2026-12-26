@@ -25,6 +25,19 @@ PHRASES = {
     "fuel_laps": {"fr": "Essence pour {n} tours", "en": "Fuel for {n} laps"},
     "fuel_last_lap": {"fr": "Dernier tour d'essence, rentre au stand", "en": "Last lap of fuel, box this lap"},
     "connected": {"fr": "Radio en ligne", "en": "Radio check, I'm here"},
+    # réponses aux commandes vocales
+    "radio_ok": {"fr": "Je t'entends cinq sur cinq", "en": "Loud and clear"},
+    "not_understood": {"fr": "Pas compris, répète", "en": "Say again?"},
+    "no_data": {"fr": "Pas encore de données", "en": "No data yet"},
+    "fuel_status": {"fr": "{l} litres, pour {n} tours", "en": "{l} litres, good for {n} laps"},
+    "fuel_liters": {"fr": "{l} litres, pas encore de moyenne", "en": "{l} litres, no average yet"},
+    "position_is": {"fr": "Tu es P{p}", "en": "You're P{p}"},
+    "no_position": {"fr": "Pas de position pour l'instant", "en": "No position yet"},
+    "last_lap": {"fr": "Dernier tour, {t}", "en": "Last lap, {t}"},
+    "best_lap": {"fr": "Meilleur tour, {t}", "en": "Best lap, {t}"},
+    "no_lap_time": {"fr": "Pas encore de temps au tour", "en": "No lap time yet"},
+    "laps_left": {"fr": "Encore {n} tours", "en": "{n} laps to go"},
+    "time_left": {"fr": "Encore {m} minutes", "en": "{m} minutes to go"},
 }
 CULTURES = {"fr": "fr-FR", "en": "en-US"}
 PRERENDER = {"fuel_laps": [{"n": n} for n in range(1, 41)]}   # nombres courants, rendus d'avance
@@ -47,6 +60,13 @@ LIST_PS1 = ("Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Syn
 
 def text(key, lang, **params):
     return PHRASES[key][lang].format(**params)
+
+
+def prerender_phrases(lang):
+    """Phrases rendues au démarrage : celles sans paramètre, plus les variantes de PRERENDER.
+    Les autres (« {l} litres… ») sont rendues à la demande."""
+    fixed = [text(k, lang) for k, v in PHRASES.items() if "{" not in v[lang]]
+    return fixed + [text(k, lang, **p) for k, ps in PRERENDER.items() for p in ps]
 
 
 def installed_cultures():
@@ -90,8 +110,7 @@ class Voice:
                            capture_output=True, check=False)
 
     def prerender(self):
-        phrases = [text(k, self.lang) for k in PHRASES if k not in PRERENDER]
-        phrases += [text(k, self.lang, **p) for k, ps in PRERENDER.items() for p in ps]
+        phrases = prerender_phrases(self.lang)
         t0 = time.time()
         self.render(phrases)
         missing = [p for p in phrases if not os.path.exists(self.path(p))]

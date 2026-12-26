@@ -141,6 +141,48 @@ class IbtTest(unittest.TestCase):
             ibt.close()
 
 
+class CommandsTest(unittest.TestCase):
+    def test_match_both_languages(self):
+        from ingenieur import commands
+        self.assertEqual(commands.match("combien d'essence", "fr"), "fuel")
+        self.assertEqual(commands.match(" How Much Fuel ", "en"), "fuel")
+        self.assertIsNone(commands.match("ouvre la fenêtre", "fr"))
+        for lang in ("fr", "en"):
+            phrases = commands.phrases(lang)
+            self.assertEqual(len(phrases), len(set(phrases)), f"phrase en double ({lang})")
+
+    def test_lap_time_spoken(self):
+        from ingenieur.commands import lap_time
+        self.assertEqual(lap_time(83.24, "fr"), "1 minute 23 virgule 2")
+        self.assertEqual(lap_time(83.24, "en"), "1 23 point 2")
+        self.assertEqual(lap_time(45.0, "fr"), "45 virgule 0")
+
+    def test_answers(self):
+        from ingenieur.commands import answer
+        e = FuelEngineer()
+        for fr in laps([40.0, 37.0]):
+            e.update(fr)
+        snap = {"FuelLevel": 37.04, "PlayerCarPosition": 4, "LapLastLapTime": 92.5, "LapBestLapTime": 0.0,
+                "SessionLapsRemainEx": 32767, "SessionTimeRemain": 1250.0}
+        self.assertEqual(answer("fuel", snap, e, "fr"), ("fuel_status", {"l": "37,0", "n": 12}))
+        self.assertEqual(answer("fuel", snap, FuelEngineer(), "en"), ("fuel_liters", {"l": "37.0"}))
+        self.assertEqual(answer("position", snap, e, "fr"), ("position_is", {"p": 4}))
+        self.assertEqual(answer("last_lap", snap, e, "en"), ("last_lap", {"t": "1 32 point 5"}))
+        self.assertEqual(answer("best_lap", snap, e, "fr"), ("no_lap_time", {}))
+        self.assertEqual(answer("remaining", snap, e, "fr"), ("time_left", {"m": 20}))   # course au temps
+        self.assertEqual(answer("remaining", dict(snap, SessionLapsRemainEx=8), e, "fr"), ("laps_left", {"n": 8}))
+        self.assertEqual(answer("fuel", None, e, "fr"), ("no_data", {}))
+        self.assertEqual(answer("radio", None, e, "fr"), ("radio_ok", {}))
+
+    def test_every_answer_has_a_phrase(self):
+        from ingenieur.commands import COMMANDS
+        for key in ["radio_ok", "not_understood", "no_data", "fuel_status", "fuel_liters", "position_is",
+                    "no_position", "last_lap", "best_lap", "no_lap_time", "laps_left", "time_left"]:
+            self.assertIn(key, PHRASES)
+        for c in COMMANDS.values():
+            self.assertEqual(set(c), {"fr", "en"})
+
+
 class PhrasesTest(unittest.TestCase):
     def test_every_phrase_in_both_languages(self):
         for key, langs in PHRASES.items():
@@ -148,6 +190,15 @@ class PhrasesTest(unittest.TestCase):
         self.assertEqual(text("fuel_laps", "fr", n=7), "Essence pour 7 tours")
         for key in PRERENDER:
             self.assertIn(key, PHRASES)
+
+    def test_prerender_list_builds(self):
+        """Toutes les phrases rendues au démarrage se forment (pas de paramètre manquant)."""
+        from ingenieur.voice import prerender_phrases
+        for lang in ("fr", "en"):
+            ps = prerender_phrases(lang)
+            self.assertIn(text("car_left", lang), ps)
+            self.assertIn(text("fuel_laps", lang, n=12), ps)
+            self.assertFalse(any("{" in p for p in ps))
 
 
 if __name__ == "__main__":

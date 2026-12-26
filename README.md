@@ -1,21 +1,33 @@
 # Ingénieur de course pour iRacing
 
-Spotter et ingénieur de course à la voix, en français ou en anglais, avec commandes vocales (à venir).
+Spotter et ingénieur de course à la voix, en français ou en anglais, avec commandes vocales au push-to-talk.
 
 ## Ce qui fonctionne
 
 - **Spotter** : voiture à gauche / à droite, trois de front (au milieu, à gauche, à droite), dégagé, « toujours là » si la voiture reste à côté. Se tait aux puits et à basse vitesse.
 - **Ingénieur** : consommation moyenne d'essence (3 derniers tours valides) et autonomie en tours, annoncée à la ligne (aux 5 tours, puis à chaque tour sous 5 tours d'essence). Les tours au stand, les ravitaillements, les resets et la voiture arrêtée sont écartés de la moyenne.
+- **Commandes vocales** : tiens la touche **E** (bip), pose ta question, relâche. L'application n'écoute que pendant l'appui : tu peux parler à tes amis avec une autre touche sans la déranger. Reconnaissance hors ligne (Vosk), limitée à la liste de commandes :
+
+  | Commande | Français | English |
+  |---|---|---|
+  | Essence | combien d'essence · essence · niveau d'essence · carburant | how much fuel · fuel · fuel status |
+  | Position | position · ma position · quelle position | position · my position · what position |
+  | Dernier tour | dernier tour · temps du dernier tour | last lap · last lap time |
+  | Meilleur tour | meilleur tour · temps du meilleur tour | best lap · best lap time |
+  | Fin de course | tours restants · combien de tours · temps restant | laps remaining · how many laps · time remaining |
+  | Radio | radio · test radio · tu m'entends | radio check · can you hear me |
+
 - **Voix** : phrases rendues une fois en WAV par la voix Windows, puis jouées sans délai. Le spotter coupe tout; l'ingénieur attend son tour.
 
 ## Utilisation
 
-Python 3.12, rien d'autre à installer pour l'instant.
+Python 3.12. Pour les commandes vocales : `pip install -r requirements.txt` (vosk, sounddevice). Les modèles de reconnaissance (~40 Mo par langue) se téléchargent au premier lancement.
 
 ```
 lancer.bat                               # double-clic : en direct, pendant une session iRacing
 python -m ingenieur                      # pareil, en ligne de commande
 python -m ingenieur --lang en            # en anglais
+python -m ingenieur --ptt F              # autre touche de push-to-talk (--no-ptt : sans commandes vocales)
 python -m ingenieur --replay "C:\Users\...\Documents\iRacing\telemetry\FICHIER.ibt" --speed 10
 python -m ingenieur --replay FICHIER.ibt --speed 0 --mute    # texte seulement, le plus vite possible
 python -m unittest discover -s tests     # tests

@@ -7,7 +7,7 @@ Application Windows qui remplace CrewChief pour l'utilisateur : spotter, ingéni
 - **iRacing seulement** pour commencer (télémétrie par mémoire partagée `Local\IRSDKMemMapFileName`). D'autres simulateurs plus tard, peut-être.
 - **Bilingue** : voix et commandes en français et en anglais (`--lang fr|en`). Chaque phrase a ses deux versions dans `voice.PHRASES` (un test le vérifie).
 - **Ingénieur à deux niveaux** : commandes vocales fixes, hors ligne, pour l'urgent (essence, écarts); IA conversationnelle (Claude) pour les questions ouvertes (stratégie, analyse), plus tard.
-- **Python 3.12, bibliothèque standard autant que possible** (mmap, struct, ctypes, winsound). Une dépendance doit être justifiée.
+- **Python 3.12, bibliothèque standard autant que possible** (mmap, struct, ctypes, winsound). Une dépendance doit être justifiée. Seules dépendances : vosk et sounddevice (reconnaissance vocale; Python standard ne lit pas le micro), facultatives : sans elles, pas de commandes vocales.
 - L'utilisateur préfère avancer par petits incréments, un point à la fois, avec peu de questions. Après chaque incrément : tests, puis commit et push sur https://github.com/seblacasse1986/IngenieurCourse.
 
 ## Architecture
@@ -16,6 +16,8 @@ Application Windows qui remplace CrewChief pour l'utilisateur : spotter, ingéni
 - `ingenieur/spotter.py` : logique pure sur `CarLeftRight` (0 off, 1 dégagé, 2 gauche, 3 droite, 4 des deux côtés, 5 deux à gauche, 6 deux à droite). Un état doit tenir 50 ms (anti-scintillement), rappel « toujours là » aux 4 s, muet si aux puits, hors piste ou < 8 m/s.
 - `ingenieur/engineer.py` : essence. Moyenne des 3 derniers tours valides (pas au stand, pas de ravitaillement, > 0,1 L, à ±50 % de la moyenne : les séances d'essais ont des resets qui remontent l'essence).
 - `ingenieur/voice.py` : rendu SAPI (PowerShell `System.Speech`, en lot) vers un cache WAV dans `%LOCALAPPDATA%\IngenieurCourse\voice` (nom = hash de culture, vitesse, texte); lecture `winsound`. `say_now` (spotter, `SND_ASYNC`, coupe le reste), `say` (file d'attente, `SND_NOSTOP`, message périmé après 10 s).
+- `ingenieur/listen.py` : push-to-talk (touche E par défaut, `GetAsyncKeyState`, fonctionne même si iRacing a le focus) et reconnaissance Vosk hors ligne limitée à une grammaire (les phrases de `commands.py` + `[unk]`). Micro : sounddevice 16 kHz mono. Modèles `vosk-model-small-fr-0.22` / `vosk-model-small-en-us-0.15` dans `%LOCALAPPDATA%\IngenieurCourse\models`, téléchargés au premier lancement. N'écoute que pendant l'appui : l'utilisateur parle à ses amis avec une autre touche (demandé le 2026-12-26).
+- `ingenieur/commands.py` : commandes (fr/en) → réponse (essence, position, dernier/meilleur tour, tours ou temps restants, radio). Réponses lues dans la dernière image de télémétrie.
 - `ingenieur/__main__.py` : boucle en direct ou reprise `.ibt` (`--speed`, `--mute`).
 
 ## À savoir
@@ -29,6 +31,6 @@ Application Windows qui remplace CrewChief pour l'utilisateur : spotter, ingéni
 1. ~~Télémétrie (direct + reprise), voix, spotter, essence~~ (fait le 2026-12-26).
 2. Voix française (Piper hors ligne, ou voix Windows française).
 3. Ingénieur : écarts devant/derrière, positions, drapeaux, fin de course (tours ou temps restants), temps au tour.
-4. Commandes vocales (bouton du volant pour parler; reconnaissance hors ligne fr/en, liste de commandes fixes).
+4. ~~Commandes vocales : push-to-talk (touche E), reconnaissance hors ligne fr/en, commandes fixes~~ (fait le 2026-12-26). Reste : bouton du volant comme touche, plus de commandes.
 5. IA conversationnelle (Claude) pour les questions ouvertes.
 6. Réglages (volume, verbosité, bouton), interface simple, démarrage avec iRacing.
