@@ -16,6 +16,7 @@ Application Windows qui remplace CrewChief pour l'utilisateur : spotter, ingéni
 - `ingenieur/spotter.py` : logique pure sur `CarLeftRight` (0 off, 1 dégagé, 2 gauche, 3 droite, 4 des deux côtés, 5 deux à gauche, 6 deux à droite). Un état doit tenir 50 ms (anti-scintillement), rappel « toujours là » aux 4 s, muet si aux puits, hors piste ou < 8 m/s.
 - `ingenieur/engineer.py` : essence. Moyenne des 3 derniers tours valides (pas au stand, pas de ravitaillement, > 0,1 L, à ±50 % de la moyenne : les séances d'essais ont des resets qui remontent l'essence).
 - `ingenieur/voice.py` : rendu SAPI (PowerShell `System.Speech`, en lot) vers un cache WAV dans `%LOCALAPPDATA%\IngenieurCourse\voice` (nom = hash de culture, vitesse, texte); lecture `winsound`. `say_now` (spotter, `SND_ASYNC`, coupe le reste), `say` (file d'attente, `SND_NOSTOP`, message périmé après 10 s).
+- `ingenieur/piper.py` : voix française hors ligne Piper (moteur 2023.11.14-2 + `fr_FR-tom-medium`), téléchargée au premier lancement dans `%LOCALAPPDATA%\IngenieurCourse\piper`. Rendu en lot (`--json-input`), vitesse par `--length_scale`, volume appliqué au WAV. `fr_FR-siwis-medium` est incompatible avec ce piper.exe. Sans Piper : SAPI, et l'anglais si aucune voix fr-FR.
 - `ingenieur/listen.py` : push-to-talk (touche E par défaut, `GetAsyncKeyState`, fonctionne même si iRacing a le focus) et reconnaissance Vosk hors ligne limitée à une grammaire (les phrases de `commands.py` + `[unk]`). Micro : sounddevice 16 kHz mono. Modèles `vosk-model-small-fr-0.22` / `vosk-model-small-en-us-0.15` dans `%LOCALAPPDATA%\IngenieurCourse\models`, téléchargés au premier lancement. N'écoute que pendant l'appui : l'utilisateur parle à ses amis avec une autre touche (demandé le 2026-12-26).
 - `ingenieur/commands.py` : commandes (fr/en) → réponse (essence, position, dernier/meilleur tour, tours ou temps restants, radio). Réponses lues dans la dernière image de télémétrie.
 - `ingenieur/pit.py` : arrêt au stand (demandé le 2026-12-26). Commandes envoyées par `SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW("IRSDK_BROADCASTMSG"), MAKELONG(9 = PitCommand, mode), valeur)`; modes 0 tout effacer, 1 pare-brise, 2 essence (litres à ajouter), 3-6 pneus LF/RF/LR/RR (pression kPa, 0 = garder), 7 sans pneus, 8 réparation rapide, 9-11 effacer pare-brise/réparation/essence, 12 gomme (index de `DriverTires`). État lu dans `PitSvFlags`, `PitSv*P` (kPa), `PitSvFuel`; réservoir et gommes dans le YAML de session (`parse_session`). Les commandes avec nombre (`{n}` psi 1-5, `{l}` litres 5-90 par 5) sont développées en phrases par `commands.phrasebook`. **Envoi pas encore vérifié dans le simulateur** (fermé au moment du test) : le premier essai réel reste à faire.
@@ -27,13 +28,13 @@ Application Windows qui remplace CrewChief pour l'utilisateur : spotter, ingéni
 - **Ne jamais créer la mémoire partagée d'iRacing** (`mmap.mmap(-1, …, tagname=…)` la crée, en lecture seule, si elle n'existe pas) : lancée avant le simulateur, l'application bloquait la télémétrie d'iRacing pour tous, SimHub compris (constaté le 2026-12-26). `SharedMemory` l'ouvre seulement (`OpenFileMappingW` + `MapViewOfFile`, taille par `VirtualQuery`) et la relâche quand iRacing se ferme. Sur ce poste, le plugin Stream Deck `de.itxware.iracing` et SimHub tournent aussi et lisent la même mémoire.
 
 - Les `.ibt` (environ 690 dans `Documents\iRacing\telemetry`) n'ont **que la voiture du pilote** : pas de `CarLeftRight`, pas de `CarIdx*`. Le spotter et tout ce qui touche les autres voitures (écarts, positions) se testent en direct ou par tests unitaires.
-- Windows n'a que les voix SAPI anglaises (David, Zira) et un seul moteur de reconnaissance (en-US).
+- Windows n'a que les voix SAPI anglaises (David, Zira) : le français passe par Piper.
 - Python : `%LOCALAPPDATA%\Programs\Python\Python312\python.exe` (la commande `python` du poste pointe vers le Microsoft Store).
 
 ## Feuille de route
 
 1. ~~Télémétrie (direct + reprise), voix, spotter, essence~~ (fait le 2026-12-26).
-2. Voix française (Piper hors ligne, ou voix Windows française).
+2. ~~Voix française~~ (fait le 2026-12-26 : Piper, voix `fr_FR-tom-medium`).
 3. Ingénieur : écarts devant/derrière, positions, drapeaux, fin de course (tours ou temps restants), temps au tour.
 4. ~~Commandes vocales : push-to-talk (touche E), reconnaissance hors ligne fr/en, commandes fixes~~ (fait le 2026-12-26). Reste : bouton du volant comme touche, plus de commandes.
 5. IA conversationnelle (Claude) pour les questions ouvertes.

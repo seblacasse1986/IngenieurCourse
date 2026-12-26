@@ -338,6 +338,27 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(got, {**DEFAULTS, "volume": 100, "rate": -10})
 
 
+class PiperTest(unittest.TestCase):
+    def test_length_scale(self):
+        from ingenieur.piper import length_scale
+        self.assertEqual(length_scale(0), 1.0)
+        self.assertEqual(length_scale(2), 0.92)
+        self.assertEqual(length_scale(10), 0.6)
+        self.assertGreater(length_scale(-10), 1.0)
+
+    def test_scale_volume(self):
+        import array, wave
+        from ingenieur.piper import scale_volume
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "a.wav")
+            with wave.open(f, "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050)
+                w.writeframes(array.array("h", [1000, -2000, 30000]).tobytes())
+            scale_volume(f, 50)
+            with wave.open(f, "rb") as w:
+                self.assertEqual(list(array.array("h", w.readframes(3))), [500, -1000, 15000])
+
+
 class PhrasesTest(unittest.TestCase):
     def test_every_phrase_in_both_languages(self):
         for key, langs in PHRASES.items():

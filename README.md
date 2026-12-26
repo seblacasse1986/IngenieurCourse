@@ -32,7 +32,7 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
 
 ## Utilisation
 
-Python 3.12. Pour les commandes vocales : `pip install -r requirements.txt` (vosk, sounddevice). Les modèles de reconnaissance (~40 Mo par langue) se téléchargent au premier lancement.
+Python 3.12. Pour les commandes vocales : `pip install -r requirements.txt` (vosk, sounddevice). Les modèles de reconnaissance (~40 Mo par langue) et la voix française Piper (~85 Mo) se téléchargent au premier lancement.
 
 ```
 parametres.bat                           # double-clic : fenêtre de réglages (bouton Démarrer)

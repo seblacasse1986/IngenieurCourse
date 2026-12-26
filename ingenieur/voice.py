@@ -12,6 +12,8 @@ import threading
 import time
 import winsound
 
+from . import piper
+
 PHRASES = {
     "car_left": {"fr": "Voiture à gauche", "en": "Car left"},
     "car_right": {"fr": "Voiture à droite", "en": "Car right"},
@@ -107,7 +109,10 @@ class Voice:
         self.cache = cache_dir or os.path.join(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()), "IngenieurCourse", "voice")
         os.makedirs(self.cache, exist_ok=True)
         self.lang = lang
-        if not mute:
+        self.engine = "sapi"
+        if not mute and piper.ensure(lang, log):   # voix neuronale hors ligne (français)
+            self.engine = "piper"
+        elif not mute:
             have = installed_cultures()
             if CULTURES[lang] not in have:
                 fallback = next((l for l, c in CULTURES.items() if c in have), None)
@@ -119,13 +124,15 @@ class Voice:
 
     # --- rendu -----------------------------------------------------------------
     def path(self, phrase):
-        h = hashlib.sha1(f"{CULTURES[self.lang]}|{self.rate}|{self.volume}|{phrase}".encode()).hexdigest()[:16]
+        h = hashlib.sha1(f"{self.engine}|{CULTURES[self.lang]}|{self.rate}|{self.volume}|{phrase}".encode()).hexdigest()[:16]
         return os.path.join(self.cache, h + ".wav")
 
     def render(self, phrases):
         jobs = [{"text": p, "path": self.path(p)} for p in dict.fromkeys(phrases) if not os.path.exists(self.path(p))]
         if not jobs or self.mute:
             return
+        if self.engine == "piper":
+            return piper.render(jobs, self.lang, self.rate, self.volume)
         with tempfile.TemporaryDirectory() as tmp:
             ps1, js = os.path.join(tmp, "render.ps1"), os.path.join(tmp, "jobs.json")
             with open(ps1, "w", encoding="utf-8-sig") as fh:
