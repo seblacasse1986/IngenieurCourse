@@ -141,6 +141,42 @@ class IbtTest(unittest.TestCase):
             ibt.close()
 
 
+class SharedMemoryTest(unittest.TestCase):
+    """La mémoire partagée d'iRacing est ouverte, jamais créée (sinon iRacing et SimHub perdent la télémétrie)."""
+
+    def test_missing_mapping_is_not_created(self):
+        name = "Local\\IngenieurCourseTest-absent"
+        with self.assertRaises(FileNotFoundError):
+            irsdk.SharedMemory(name)
+        with self.assertRaises(FileNotFoundError):   # toujours absente après la tentative
+            irsdk.SharedMemory(name)
+
+    def test_live_sdk_without_iracing_creates_nothing(self):
+        try:
+            irsdk.SharedMemory().close()
+            self.skipTest("le simulateur iRacing est lancé")
+        except FileNotFoundError:
+            pass
+        sdk = irsdk.LiveSdk()
+        self.assertFalse(sdk.connected())
+        self.assertIsNone(sdk.wait(timeout=0.01))
+        with self.assertRaises(FileNotFoundError):
+            irsdk.SharedMemory().close()
+
+    def test_reads_mapping_created_by_the_sim(self):
+        import mmap as mm
+        name = "Local\\IngenieurCourseTest-sim"
+        sim = mm.mmap(-1, 64 * 1024, tagname=name)          # le « simulateur » crée la zone, en écriture
+        irsdk.HEADER.pack_into(sim, 0, 2, 1, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        mem = irsdk.SharedMemory(name)
+        self.assertGreaterEqual(len(mem.view), 64 * 1024)
+        self.assertEqual(irsdk.HEADER.unpack_from(mem.view, 0)[1], 1)
+        irsdk.HEADER.pack_into(sim, 0, 2, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        self.assertEqual(irsdk.HEADER.unpack_from(mem.view, 0)[1], 0)   # on voit ses écritures en direct
+        mem.close()
+        sim.close()
+
+
 class CommandsTest(unittest.TestCase):
     def test_match_both_languages(self):
         from ingenieur import commands

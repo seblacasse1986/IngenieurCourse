@@ -22,6 +22,8 @@ Application Windows qui remplace CrewChief pour l'utilisateur : spotter, ingéni
 
 ## À savoir
 
+- **Ne jamais créer la mémoire partagée d'iRacing** (`mmap.mmap(-1, …, tagname=…)` la crée, en lecture seule, si elle n'existe pas) : lancée avant le simulateur, l'application bloquait la télémétrie d'iRacing pour tous, SimHub compris (constaté le 2026-12-26). `SharedMemory` l'ouvre seulement (`OpenFileMappingW` + `MapViewOfFile`, taille par `VirtualQuery`) et la relâche quand iRacing se ferme. Sur ce poste, le plugin Stream Deck `de.itxware.iracing` et SimHub tournent aussi et lisent la même mémoire.
+
 - Les `.ibt` (environ 690 dans `Documents\iRacing\telemetry`) n'ont **que la voiture du pilote** : pas de `CarLeftRight`, pas de `CarIdx*`. Le spotter et tout ce qui touche les autres voitures (écarts, positions) se testent en direct ou par tests unitaires.
 - Windows n'a que les voix SAPI anglaises (David, Zira) et un seul moteur de reconnaissance (en-US).
 - Python : `%LOCALAPPDATA%\Programs\Python\Python312\python.exe` (la commande `python` du poste pointe vers le Microsoft Store).

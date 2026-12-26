@@ -88,6 +88,58 @@ class IbtFile:
         self.data.close()
 
 
+class _MemInfo(ctypes.Structure):
+    _fields_ = [("BaseAddress", ctypes.c_void_p), ("AllocationBase", ctypes.c_void_p), ("AllocationProtect", ctypes.c_uint32),
+                ("PartitionId", ctypes.c_uint16), ("RegionSize", ctypes.c_size_t), ("State", ctypes.c_uint32),
+                ("Protect", ctypes.c_uint32), ("Type", ctypes.c_uint32)]
+
+
+def region_size(addr):
+    """Taille de la vue mappée (VirtualQuery) : on ne lit jamais au-delà."""
+    info = _MemInfo()
+    vq = ctypes.windll.kernel32.VirtualQuery
+    vq.argtypes = [ctypes.c_void_p, ctypes.POINTER(_MemInfo), ctypes.c_size_t]
+    vq.restype = ctypes.c_size_t
+    if not vq(addr, ctypes.byref(info), ctypes.sizeof(info)):
+        raise OSError("VirtualQuery")
+    return info.RegionSize
+
+
+class SharedMemory:
+    """Vue en lecture seule sur la mémoire partagée d'iRacing, ouverte SEULEMENT si iRacing l'a créée.
+
+    Ne jamais la créer nous-mêmes (mmap.mmap(-1, …, tagname=…) le fait) : si on la crée avant iRacing,
+    elle est en lecture seule, iRacing ne peut plus y écrire, et la télémétrie est perdue pour tous
+    (SimHub, etc.). Python standard : ctypes (OpenFileMappingW, MapViewOfFile).
+    """
+    FILE_MAP_READ = 0x0004
+
+    def __init__(self, name=MEMMAP_NAME):
+        k32 = ctypes.windll.kernel32
+        k32.OpenFileMappingW.restype = ctypes.c_void_p
+        k32.MapViewOfFile.restype = ctypes.c_void_p
+        k32.MapViewOfFile.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_size_t]
+        k32.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+        self.k32 = k32
+        self.handle = k32.OpenFileMappingW(self.FILE_MAP_READ, False, name)
+        if not self.handle:
+            raise FileNotFoundError(name)          # iRacing (le simulateur) n'est pas lancé
+        self.addr = k32.MapViewOfFile(self.handle, self.FILE_MAP_READ, 0, 0, 0)
+        if not self.addr:
+            k32.CloseHandle(self.handle)
+            raise OSError("MapViewOfFile")
+        self.view = memoryview((ctypes.c_char * region_size(self.addr)).from_address(self.addr)).cast("B")
+
+    def __getitem__(self, key):
+        return self.view[key]
+
+    def close(self):
+        self.view.release()
+        self.k32.UnmapViewOfFile(self.addr)
+        self.k32.CloseHandle(self.handle)
+
+
 class LiveSdk:
     """iRacing en direct. wait() attend la prochaine image (60 Hz); None si iRacing n'est pas en session."""
 
@@ -99,16 +151,30 @@ class LiveSdk:
 
     def _open(self):
         if self.mem is None:
-            # crée la zone si iRacing ne tourne pas : elle reste à zéro (statut non connecté)
-            self.mem = mmap.mmap(-1, MEMMAP_SIZE, tagname=MEMMAP_NAME, access=mmap.ACCESS_READ)
+            try:
+                self.mem = SharedMemory()
+            except OSError:      # simulateur pas lancé : on réessaiera
+                return False
         if self.event is None:
-            k32 = ctypes.windll.kernel32
-            self.event = k32.OpenEventW(0x00100000, False, DATA_EVENT) or None   # SYNCHRONIZE
+            self.event = ctypes.windll.kernel32.OpenEventW(0x00100000, False, DATA_EVENT) or None   # SYNCHRONIZE
+        return True
+
+    def _close(self):
+        """iRacing fermé : on lâche la mémoire pour ne pas la garder en vie jusqu'au prochain lancement."""
+        if self.mem is not None:
+            self.mem.close()
+        if self.event:
+            ctypes.windll.kernel32.CloseHandle(self.event)
+        self.mem = self.event = self.layout = None
 
     def connected(self):
-        self._open()
-        status = HEADER.unpack_from(self.mem, 0)[1]
-        return bool(status & STATUS_CONNECTED)
+        if not self._open():
+            return False
+        status = HEADER.unpack_from(self.mem.view, 0)[1]
+        if not status & STATUS_CONNECTED:
+            self._close()
+            return False
+        return True
 
     def wait(self, timeout=0.2):
         self._open()
@@ -119,13 +185,14 @@ class LiveSdk:
         if not self.connected():
             self.layout, self.last_tick = None, -1
             return None
-        update = HEADER.unpack_from(self.mem, 0)[3]
+        mem = self.mem.view
+        update = HEADER.unpack_from(mem, 0)[3]
         if self.layout is None or update != self.layout.session_info_update:
-            self.layout = Layout(self.mem)   # nouvelle session : les variables peuvent changer
+            self.layout = Layout(mem)   # nouvelle session : les variables peuvent changer
         for _ in range(2):
-            tick, off = max(self.layout.buffers(self.mem))
-            buf = bytes(self.mem[off:off + self.layout.buf_len])
-            if max(self.layout.buffers(self.mem))[0] == tick:   # tampon non réécrit pendant la copie
+            tick, off = max(self.layout.buffers(mem))
+            buf = bytes(mem[off:off + self.layout.buf_len])
+            if max(self.layout.buffers(mem))[0] == tick:   # tampon non réécrit pendant la copie
                 break
         if tick == self.last_tick:
             return None
@@ -134,7 +201,7 @@ class LiveSdk:
 
     def session_info(self):
         lo = self.layout
-        if not lo:
+        if not lo or self.mem is None:
             return ""
-        return bytes(self.mem[lo.session_info_offset:lo.session_info_offset + lo.session_info_len]
+        return bytes(self.mem.view[lo.session_info_offset:lo.session_info_offset + lo.session_info_len]
                      ).split(b"\0", 1)[0].decode("latin-1")
