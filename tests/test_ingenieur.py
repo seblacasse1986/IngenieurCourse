@@ -359,6 +359,96 @@ class PiperTest(unittest.TestCase):
                 self.assertEqual(list(array.array("h", w.readframes(3))), [500, -1000, 15000])
 
 
+YAML = """WeekendInfo:
+ TrackName: test
+SessionInfo:
+ Sessions:
+ - SessionNum: 0
+   SessionLaps: unlimited
+   SessionType: Practice
+ - SessionNum: 1
+   SessionLaps: 20
+   SessionType: Race
+DriverInfo:
+ DriverCarEstLapTime: 91.5
+ Drivers:
+ - CarIdx: 0
+   UserName: Alice Martin
+ - CarIdx: 1
+   UserName: Moi Pilote
+ - CarIdx: 2
+   UserName: Bob Tremblay2
+"""
+
+
+def race_snap(lap, ahead_gap, behind_gap, session_num=1, pit=(False, False, False)):
+    """Moi (1) 2e, Alice (0) devant, Bob (2) derrière. Écarts en s; je suis à 10 s de la ligne."""
+    return {"PlayerCarIdx": 1, "SessionNum": session_num, "LapLastLapTime": 90.0,
+            "CarIdxLap": [lap, lap, lap], "CarIdxEstTime": [10 + ahead_gap, 10.0, 10 - behind_gap],
+            "CarIdxClassPosition": [1, 2, 3], "CarIdxClass": [5, 5, 5], "CarIdxOnPitRoad": list(pit),
+            "CarIdxBestLapTime": [89.0, 89.6, 90.4]}
+
+
+class GapsTest(unittest.TestCase):
+    def setUp(self):
+        from ingenieur import gaps
+        self.gaps = gaps
+        self.session = gaps.parse_session(YAML)
+
+    def test_parse_session(self):
+        self.assertEqual(self.session["drivers"], {0: "Alice Martin", 1: "Moi Pilote", 2: "Bob Tremblay2"})
+        self.assertEqual(self.session["session_types"], {0: "Practice", 1: "Race"})
+        self.assertEqual(self.session["est_lap"], 91.5)
+        self.assertEqual(self.gaps.short_name("Bob Tremblay2"), "Tremblay")
+
+    def test_relative_across_the_line(self):
+        snap = race_snap(5, 0, 0)
+        snap["CarIdxLap"], snap["CarIdxEstTime"] = [6, 5, 5], [1.0, 88.0, 80.0]   # Alice a passé la ligne, pas moi
+        self.assertAlmostEqual(self.gaps.relative(snap, 0, 90.0), 3.0)
+        self.assertAlmostEqual(self.gaps.relative(snap, 2, 90.0), -8.0)
+
+    def test_behind_catching_up_is_announced(self):
+        g, said = self.gaps.Gaps(), []
+        for lap, behind in zip(range(1, 6), (2.4, 2.0, 1.6, 1.2, 0.8)):
+            said += [(lap, k, p) for k, p in g.update(race_snap(lap, 5.0, behind), self.session, "fr")]
+        self.assertEqual(said[0], (4, "gap_behind_closing", {"name": "Tremblay", "gap": "1,2", "d": 4}))
+        self.assertEqual(len(said), 1)   # pas de nouvelle annonce au tour suivant (une aux 2 tours)
+
+    def test_answers(self):
+        g = self.gaps.Gaps()
+        for lap, ahead in zip(range(1, 4), (2.0, 2.0, 2.0)):
+            g.update(race_snap(lap, ahead, 4.0 + lap * 0.3), self.session, "en")
+        got = g.answer("gaps", race_snap(3, 2.0, 4.9), self.session, "en")
+        self.assertEqual(got, [("gap_ahead_stable", {"name": "Martin", "gap": "2"}),
+                               ("gap_behind_opening", {"name": "Tremblay", "gap": "4.9", "d": 3})])
+
+    def test_practice_uses_best_laps_and_edges(self):
+        g = self.gaps.Gaps()
+        snap = race_snap(3, 2.0, 4.0, session_num=0)
+        self.assertEqual(g.answer("gap_ahead", snap, self.session, "fr"),
+                         [("gap_best_ahead", {"name": "Martin", "gap": "0,6"})])
+        self.assertEqual(g.update(snap, self.session), [])          # pas d'alertes hors course
+        snap["CarIdxClassPosition"] = [2, 1, 3]                      # je suis en tête
+        self.assertEqual(g.answer("gap_ahead", snap, self.session, "fr"), [("gap_leader", {})])
+        snap["CarIdxClassPosition"] = [0, 0, 0]
+        self.assertEqual(g.answer("gaps", snap, self.session, "fr"), [("gap_no_position", {})])
+        self.assertEqual(g.answer("gaps", None, self.session, "fr"), [("no_data", {})])
+
+    def test_pit_stop_resets_trend(self):
+        g = self.gaps.Gaps()
+        g.update(race_snap(1, 2.0, 1.4), self.session)
+        g.update(race_snap(2, 2.0, 1.2, pit=(False, False, True)), self.session)   # Bob aux stands
+        self.assertIsNone(g.closing(2))
+        g.update(race_snap(3, 2.0, 1.0, pit=(False, True, False)), self.session)   # moi aux stands
+        self.assertEqual(g.hist, {})
+
+    def test_commands_match(self):
+        from ingenieur.commands import match
+        self.assertEqual(match("écart derrière", "fr"), ("gap_behind", None))
+        self.assertEqual(match("gap ahead", "en"), ("gap_ahead", None))
+        self.assertEqual(match("les écarts", "fr"), ("gaps", None))
+
+
 class PhrasesTest(unittest.TestCase):
     def test_every_phrase_in_both_languages(self):
         for key, langs in PHRASES.items():

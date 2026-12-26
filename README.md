@@ -6,12 +6,14 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
 
 - **Spotter** : voiture à gauche / à droite, trois de front (au milieu, à gauche, à droite), dégagé, « toujours là » si la voiture reste à côté. Se tait aux puits et à basse vitesse.
 - **Ingénieur** : consommation moyenne d'essence (3 derniers tours valides) et autonomie en tours, annoncée à la ligne (aux 5 tours, puis à chaque tour sous 5 tours d'essence). Les tours au stand, les ravitaillements, les resets et la voiture arrêtée sont écartés de la moyenne.
+- **Écarts** : temps avec le pilote devant et derrière (ta catégorie) et tendance (« tu reprends 3 dixièmes au tour », « il te reprend… »), mesurée à chaque passage de ligne sur les 3 derniers tours. Alerte automatique quand tu rattrapes la voiture devant (moins de 3 s) ou que celle derrière revient (moins de 1,5 s). Hors course : écart au meilleur tour.
 - **Commandes vocales** : tiens la touche **E** (bip), pose ta question, relâche. L'application n'écoute que pendant l'appui : tu peux parler à tes amis avec une autre touche sans la déranger. Reconnaissance hors ligne (Vosk), limitée à la liste de commandes :
 
   | Commande | Français | English |
   |---|---|---|
   | Essence | combien d'essence · essence · niveau d'essence · carburant | how much fuel · fuel · fuel status |
   | Position | position · ma position · quelle position | position · my position · what position |
+  | Écarts | écart devant · écart derrière · écarts (les deux) · qui est devant · qui est derrière | gap ahead · gap behind · gaps · who is ahead · who is behind |
   | Dernier tour | dernier tour · temps du dernier tour | last lap · last lap time |
   | Meilleur tour | meilleur tour · temps du meilleur tour | best lap · best lap time |
   | Fin de course | tours restants · combien de tours · temps restant | laps remaining · how many laps · time remaining |

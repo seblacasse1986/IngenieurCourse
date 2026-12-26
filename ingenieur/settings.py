@@ -9,6 +9,7 @@ DEFAULTS = {
     "voice_commands": True, # écoute au push-to-talk
     "spotter": True,        # annonces voiture à gauche / à droite
     "fuel": True,           # annonces d'essence automatiques
+    "gaps": True,           # alertes d'écart (on rattrape devant, on se fait rattraper)
     "volume": 100,          # 0-100
     "rate": 2,              # vitesse de la voix, -10 à 10
 }

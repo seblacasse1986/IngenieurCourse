@@ -7,6 +7,9 @@ et renvoie (clé de phrase, paramètres) pour voice.say().
 COMMANDS = {
     "fuel": {"fr": ["combien d'essence", "essence", "niveau d'essence", "carburant"],
              "en": ["how much fuel", "fuel", "fuel status"]},
+    "gap_ahead": {"fr": ["écart devant", "qui est devant"], "en": ["gap ahead", "gap in front", "who is ahead"]},
+    "gap_behind": {"fr": ["écart derrière", "qui est derrière"], "en": ["gap behind", "who is behind"]},
+    "gaps": {"fr": ["écarts", "les écarts"], "en": ["gaps"]},
     "position": {"fr": ["position", "ma position", "quelle position"],
                  "en": ["position", "my position", "what position"]},
     "last_lap": {"fr": ["dernier tour", "temps du dernier tour"],

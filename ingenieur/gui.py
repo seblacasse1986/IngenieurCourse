@@ -40,6 +40,7 @@ class SettingsWindow:
         self.voice_commands = tk.BooleanVar(value=cfg["voice_commands"])
         self.spotter = tk.BooleanVar(value=cfg["spotter"])
         self.fuel = tk.BooleanVar(value=cfg["fuel"])
+        self.gaps = tk.BooleanVar(value=cfg["gaps"])
         self.volume = tk.IntVar(value=cfg["volume"])
         self.rate = tk.IntVar(value=cfg["rate"])
         self.status = tk.StringVar()
@@ -68,8 +69,10 @@ class SettingsWindow:
             row=r, column=0, columnspan=3, sticky="w")
         ttk.Checkbutton(f, text="Essence (tours restants)", variable=self.fuel).grid(
             row=r + 1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(f, text="Écarts (quand tu rattrapes ou te fais rattraper)", variable=self.gaps).grid(
+            row=r + 2, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
-        r = self.section(f, r + 2, "VOIX")
+        r = self.section(f, r + 3, "VOIX")
         r = self.slider(f, r, "Volume", self.volume, 0, 100)
         r = self.slider(f, r, "Vitesse", self.rate, -10, 10)
 
@@ -94,7 +97,7 @@ class SettingsWindow:
     # --- actions ---------------------------------------------------------------
     def values(self):
         return {"lang": self.lang.get(), "ptt": self.ptt.get(), "voice_commands": self.voice_commands.get(),
-                "spotter": self.spotter.get(), "fuel": self.fuel.get(),
+                "spotter": self.spotter.get(), "fuel": self.fuel.get(), "gaps": self.gaps.get(),
                 "volume": int(self.volume.get()), "rate": int(self.rate.get())}
 
     def capture_key(self):

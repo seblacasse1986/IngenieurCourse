@@ -8,8 +8,9 @@ import argparse
 import sys
 import time
 
-from . import commands, pit, settings
+from . import commands, gaps, pit, settings
 from .engineer import FuelEngineer
+from .gaps import Gaps
 from .irsdk import IbtFile, LiveSdk
 from .spotter import Spotter
 from .voice import Voice
@@ -18,9 +19,10 @@ from .voice import Voice
 class Race:
     """Relie la télémétrie aux rôles (spotter, ingénieur) et à la voix."""
 
-    def __init__(self, voice, spotter=True, fuel=True):
+    def __init__(self, voice, spotter=True, fuel=True, gaps=True):
         self.voice = voice
-        self.spotter_on, self.fuel_on = spotter, fuel   # annonces automatiques (réglages)
+        self.spotter_on, self.fuel_on, self.gaps_on = spotter, fuel, gaps   # annonces automatiques (réglages)
+        self.gaps = Gaps()
         self.spotter = Spotter()
         self.fuel = FuelEngineer()
         self.clock = 0.0
@@ -34,6 +36,10 @@ class Race:
         self.voice.log(f"[toi] {text or '…'}")
         if key is None:
             reply, params = "not_understood", {}
+        elif key in ("gap_ahead", "gap_behind", "gaps"):
+            for reply, params in self.gaps.answer(key, self.last, self.session, self.voice.lang):
+                self.voice.say(reply, **params)
+            return
         elif key in commands.PIT_COMMANDS:
             reply, params = pit.handle(key, value, self.last, self.fuel, self.session, self.voice.lang, self.send)
         else:
@@ -50,6 +56,13 @@ class Race:
         for key, params in self.fuel.update(snap):   # toujours calculé : les commandes vocales en ont besoin
             if self.fuel_on:
                 self.voice.say(key, **params)
+        for key, params in self.gaps.update(snap, self.session, self.voice.lang):
+            if self.gaps_on:
+                self.voice.say(key, **params)
+
+
+def parse_session(info):
+    return {**pit.parse_session(info), **gaps.parse_session(info)}
 
 
 def stamp(race):
@@ -61,7 +74,7 @@ def stamp(race):
 
 def run_replay(path, race, speed):
     ibt = IbtFile(path)
-    race.session = pit.parse_session(ibt.session_info)
+    race.session = parse_session(ibt.session_info)
     tick = 1 / (ibt.layout.tick_rate or 60)
     print(f"Reprise : {path} ({len(ibt)} images, {len(ibt) * tick / 60:.0f} min)")
     for snap in ibt:
@@ -89,7 +102,7 @@ def run_live(race):
         if snap is not None:
             if sdk.layout.session_info_update != info_update:   # nouvelle session ou infos mises à jour
                 info_update = sdk.layout.session_info_update
-                race.session = pit.parse_session(sdk.session_info())
+                race.session = parse_session(sdk.session_info())
             race.step(snap)
 
 
@@ -115,7 +128,7 @@ def main(argv=None):
     p.add_argument("--ptt", default=cfg["ptt"], metavar="TOUCHE", help=f"touche du push-to-talk (réglée : {cfg['ptt']})")
     p.add_argument("--no-ptt", action="store_true", help="sans commandes vocales")
     a = p.parse_args(argv)
-    race = Race(None, spotter=cfg["spotter"], fuel=cfg["fuel"])
+    race = Race(None, spotter=cfg["spotter"], fuel=cfg["fuel"], gaps=cfg["gaps"])
     voice = Voice(a.lang, mute=a.mute, log=stamp(race), rate=cfg["rate"], volume=cfg["volume"])
     race.voice = voice
     if not a.mute:
