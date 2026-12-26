@@ -13,7 +13,8 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
 Python 3.12, rien d'autre à installer pour l'instant.
 
 ```
-python -m ingenieur                      # en direct, pendant une session iRacing
+lancer.bat                               # double-clic : en direct, pendant une session iRacing
+python -m ingenieur                      # pareil, en ligne de commande
 python -m ingenieur --lang en            # en anglais
 python -m ingenieur --replay "C:\Users\...\Documents\iRacing\telemetry\FICHIER.ibt" --speed 10
 python -m ingenieur --replay FICHIER.ibt --speed 0 --mute    # texte seulement, le plus vite possible
