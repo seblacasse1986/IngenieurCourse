@@ -8,7 +8,7 @@ import argparse
 import sys
 import time
 
-from . import commands
+from . import commands, pit
 from .engineer import FuelEngineer
 from .irsdk import IbtFile, LiveSdk
 from .spotter import Spotter
@@ -24,12 +24,19 @@ class Race:
         self.fuel = FuelEngineer()
         self.clock = 0.0
         self.last = None            # dernière image (pour répondre aux commandes vocales)
+        self.session = {}           # réservoir, gommes (YAML de session)
+        self.send = None            # commandes d'arrêt vers iRacing (None en reprise)
 
     def heard(self, text, lang):
-        """Phrase reconnue au push-to-talk → réponse de l'ingénieur."""
-        key = commands.match(text, lang)
+        """Phrase reconnue au push-to-talk → réponse de l'ingénieur (ou réglage de l'arrêt au stand)."""
+        key, value = commands.match(text, lang)
         self.voice.log(f"[toi] {text or '…'}")
-        reply, params = commands.answer(key, self.last, self.fuel, self.voice.lang) if key else ("not_understood", {})
+        if key is None:
+            reply, params = "not_understood", {}
+        elif key in commands.PIT_COMMANDS:
+            reply, params = pit.handle(key, value, self.last, self.fuel, self.session, self.voice.lang, self.send)
+        else:
+            reply, params = commands.answer(key, self.last, self.fuel, self.voice.lang)
         self.voice.say(reply, **params)
 
     def step(self, snap):
@@ -51,6 +58,7 @@ def stamp(race):
 
 def run_replay(path, race, speed):
     ibt = IbtFile(path)
+    race.session = pit.parse_session(ibt.session_info)
     tick = 1 / (ibt.layout.tick_rate or 60)
     print(f"Reprise : {path} ({len(ibt)} images, {len(ibt) * tick / 60:.0f} min)")
     for snap in ibt:
@@ -61,7 +69,8 @@ def run_replay(path, race, speed):
 
 
 def run_live(race):
-    sdk, was = LiveSdk(), None
+    sdk, was, info_update = LiveSdk(), None, None
+    race.send = pit.Broadcaster()
     print("En attente d'iRacing… (Ctrl+C pour quitter)")
     while True:
         snap = sdk.wait()
@@ -75,6 +84,9 @@ def run_live(race):
                 race.last = None
             was = on
         if snap is not None:
+            if sdk.layout.session_info_update != info_update:   # nouvelle session ou infos mises à jour
+                info_update = sdk.layout.session_info_update
+                race.session = pit.parse_session(sdk.session_info())
             race.step(snap)
 
 

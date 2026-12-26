@@ -17,6 +17,17 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
   | Fin de course | tours restants · combien de tours · temps restant | laps remaining · how many laps · time remaining |
   | Radio | radio · test radio · tu m'entends | radio check · can you hear me |
 
+  **Arrêt au stand** (réglé directement dans iRacing, l'ingénieur confirme) :
+
+  | Réglage | Français | English |
+  |---|---|---|
+  | Pneus | quatre pneus · pneus gauche · pneus droite · pneus avant · pneus arrière · pas de pneus | four tires · left tires · right tires · front tires · rear tires · no tires |
+  | Pressions (4 pneus, 1 à 5 psi) | pression plus deux · pression moins un | pressure up two · pressure down one |
+  | Essence | plein d'essence · essence pour finir · ajoute vingt litres (5 à 90, par 5) · pas d'essence | fill up · fuel to finish · add twenty liters · no fuel |
+  | Gommes | pneus pluie · pneus secs | wet tires · dry tires |
+  | Autres | réparation rapide · pas de réparation · pare-brise · annule l'arrêt | fast repair · no fast repair · tear off · clear the stop |
+  | Résumé | arrêt prévu · résumé de l'arrêt | pit plan · pit status |
+
 - **Voix** : phrases rendues une fois en WAV par la voix Windows, puis jouées sans délai. Le spotter coupe tout; l'ingénieur attend son tour.
 
 ## Utilisation

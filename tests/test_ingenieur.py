@@ -180,9 +180,12 @@ class SharedMemoryTest(unittest.TestCase):
 class CommandsTest(unittest.TestCase):
     def test_match_both_languages(self):
         from ingenieur import commands
-        self.assertEqual(commands.match("combien d'essence", "fr"), "fuel")
-        self.assertEqual(commands.match(" How Much Fuel ", "en"), "fuel")
-        self.assertIsNone(commands.match("ouvre la fenêtre", "fr"))
+        self.assertEqual(commands.match("combien d'essence", "fr"), ("fuel", None))
+        self.assertEqual(commands.match(" How Much Fuel ", "en"), ("fuel", None))
+        self.assertEqual(commands.match("ouvre la fenêtre", "fr"), (None, None))
+        self.assertEqual(commands.match("pression plus deux", "fr"), ("pressure_up", 2))
+        self.assertEqual(commands.match("ajoute vingt-cinq litres", "fr"), ("fuel_add", 25))
+        self.assertEqual(commands.match("add twenty five liters", "en"), ("fuel_add", 25))
         for lang in ("fr", "en"):
             phrases = commands.phrases(lang)
             self.assertEqual(len(phrases), len(set(phrases)), f"phrase en double ({lang})")
@@ -217,6 +220,103 @@ class CommandsTest(unittest.TestCase):
             self.assertIn(key, PHRASES)
         for c in COMMANDS.values():
             self.assertEqual(set(c), {"fr", "en"})
+
+
+SESSION_YAML = """DriverInfo:
+ DriverCarFuelMaxLtr: 90.000
+ DriverCarMaxFuelPct: 1.000
+ DriverTires:
+ - TireIndex: 0
+   TireCompoundType: "Hard"
+ - TireIndex: 1
+   TireCompoundType: "Wet"
+"""
+
+
+class PitTest(unittest.TestCase):
+    def setUp(self):
+        from ingenieur import pit
+        self.pit = pit
+        self.sent = []
+        self.send = lambda mode, value=0: self.sent.append((mode, value))
+        self.session = pit.parse_session(SESSION_YAML)
+        self.snap = {"FuelLevel": 45.0, "PitSvLFP": 199.95, "PitSvRFP": 199.95, "PitSvLRP": 199.95, "PitSvRRP": 199.95,
+                     "PitSvFlags": 0, "PitSvFuel": 0.0, "SessionLapsRemainEx": 32767, "SessionTimeRemain": 600.0,
+                     "LapLastLapTime": 93.0}
+        self.fuel = FuelEngineer()
+        for fr in laps([60.0, 57.0, 54.0]):          # 3 L par tour
+            self.fuel.update(fr)
+
+    def do(self, key, value=None, lang="fr", snap=None):
+        self.sent.clear()
+        return self.pit.handle(key, value, snap or self.snap, self.fuel, self.session, lang, self.send)
+
+    def test_session_parsed(self):
+        self.assertEqual(self.session, {"tank": 90.0, "compounds": {0: "Hard", 1: "Wet"}})
+
+    def test_tires(self):
+        p = self.pit
+        self.assertEqual(self.do("tires_all"), ("pit_tires_all", {}))
+        self.assertEqual(self.sent, [(p.CLEAR_TIRES, 0), (p.LF, 0), (p.RF, 0), (p.LR, 0), (p.RR, 0)])
+        self.do("tires_left")
+        self.assertEqual(self.sent, [(p.CLEAR_TIRES, 0), (p.LF, 0), (p.LR, 0)])
+        self.assertEqual(self.do("tires_none"), ("pit_tires_none", {}))
+        self.assertEqual(self.sent, [(p.CLEAR_TIRES, 0)])
+
+    def test_pressure(self):
+        reply = self.do("pressure_up", 1)             # 29 psi → 30 psi
+        self.assertEqual(reply, ("pit_pressure", {"psi": "30"}))
+        self.assertEqual(self.sent, [(t, 207) for t in (self.pit.LF, self.pit.RF, self.pit.LR, self.pit.RR)])
+        self.assertEqual(self.do("pressure_down", 2, lang="en"), ("pit_pressure", {"psi": "27"}))
+
+    def test_fuel(self):
+        p = self.pit
+        self.assertEqual(self.do("fuel_fill"), ("pit_fuel_fill", {"l": 45}))
+        self.assertEqual(self.sent, [(p.FUEL, 45)])
+        self.assertEqual(self.do("fuel_add", 20), ("pit_fuel_add", {"l": 20}))
+        self.assertEqual(self.do("fuel_add", 60), ("pit_fuel_add", {"l": 45}))   # pas plus que la place libre
+        # 600 s / 93 s → 7 tours + 1 = 8, + 0,5 de marge → 25,5 L, il en reste 45 → assez
+        self.assertEqual(self.do("fuel_finish"), ("pit_fuel_enough", {}))
+        self.assertEqual(self.sent, [(p.CLEAR_FUEL, 0)])
+        low = dict(self.snap, FuelLevel=10.0)
+        self.assertEqual(self.do("fuel_finish", snap=low), ("pit_fuel_finish", {"l": 16}))   # 25,5 − 10 → 16
+        self.assertEqual(self.do("fuel_fill", snap=dict(self.snap, FuelLevel=90.0)), ("pit_tank_full", {}))
+        self.fuel = FuelEngineer()
+        self.assertEqual(self.do("fuel_finish"), ("pit_no_avg", {}))
+
+    def test_compound_and_others(self):
+        p = self.pit
+        self.assertEqual(self.do("wet_tires"), ("pit_compound", {"c": "pluie"}))
+        self.assertEqual(self.sent, [(p.COMPOUND, 1)])
+        self.assertEqual(self.do("dry_tires", lang="en"), ("pit_compound", {"c": "Hard"}))
+        self.assertEqual(self.do("repair"), ("pit_repair", {}))
+        self.assertEqual(self.do("windshield"), ("pit_windshield", {}))
+        self.assertEqual(self.do("clear_stop"), ("pit_clear", {}))
+        self.assertEqual(self.sent, [(p.CLEAR_ALL, 0)])
+
+    def test_not_sent_without_iracing(self):
+        self.assertEqual(self.pit.handle("tires_all", None, None, self.fuel, self.session, "fr", self.send),
+                         ("pit_unavailable", {}))
+        self.assertEqual(self.pit.handle("tires_all", None, self.snap, self.fuel, self.session, "fr", None),
+                         ("pit_unavailable", {}))
+
+    def test_status(self):
+        p = self.pit
+        self.assertEqual(self.do("pit_status"), ("pit_nothing", {}))
+        planned = dict(self.snap, PitSvFlags=p.F_LF | p.F_RF | p.F_LR | p.F_RR | p.F_FUEL | p.F_FR, PitSvFuel=30.0)
+        self.assertEqual(self.do("pit_status", snap=planned),
+                         ("pit_summary", {"details": "quatre pneus à 29 psi, 30 litres, réparation rapide"}))
+        front = dict(self.snap, PitSvFlags=p.F_LF | p.F_RF, PitSvLFP=210.0, PitSvRFP=210.0)
+        self.assertEqual(self.do("pit_status", lang="en", snap=front)[1], {"details": "front tires at 30.5 psi"})
+
+    def test_every_pit_reply_has_a_phrase(self):
+        from ingenieur import commands
+        replies = set()
+        for key in commands.PIT_COMMANDS:
+            for snap in (self.snap, dict(self.snap, FuelLevel=10.0), dict(self.snap, FuelLevel=90.0)):
+                replies.add(self.do(key, 1 if "pressure" in key else 20, snap=snap)[0])
+        for r in replies:
+            self.assertIn(r, PHRASES, r)
 
 
 class PhrasesTest(unittest.TestCase):

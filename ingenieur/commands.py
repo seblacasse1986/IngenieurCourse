@@ -17,21 +17,66 @@ COMMANDS = {
                   "en": ["laps remaining", "how many laps", "time remaining"]},
     "radio": {"fr": ["radio", "test radio", "tu m'entends"],
               "en": ["radio check", "can you hear me"]},
+    # --- stand (pit.py) ---
+    "tires_all": {"fr": ["quatre pneus", "change les pneus", "change les quatre pneus"],
+                  "en": ["four tires", "change all tires", "all four tires"]},
+    "tires_left": {"fr": ["pneus gauche", "pneus côté gauche"], "en": ["left side tires", "left tires"]},
+    "tires_right": {"fr": ["pneus droite", "pneus côté droit"], "en": ["right side tires", "right tires"]},
+    "tires_front": {"fr": ["pneus avant"], "en": ["front tires"]},
+    "tires_rear": {"fr": ["pneus arrière"], "en": ["rear tires"]},
+    "tires_none": {"fr": ["pas de pneus", "aucun pneu"], "en": ["no tires"]},
+    "pressure_up": {"fr": ["pression plus {n}"], "en": ["pressure up {n}"]},
+    "pressure_down": {"fr": ["pression moins {n}"], "en": ["pressure down {n}"]},
+    "fuel_fill": {"fr": ["plein d'essence", "fais le plein"], "en": ["fill it up", "fill up"]},
+    "fuel_finish": {"fr": ["essence pour finir", "assez d'essence pour finir"], "en": ["fuel to finish", "fuel to the end"]},
+    "fuel_add": {"fr": ["ajoute {l} litres"], "en": ["add {l} liters"]},
+    "fuel_none": {"fr": ["pas d'essence"], "en": ["no fuel"]},
+    "repair": {"fr": ["réparation rapide"], "en": ["fast repair"]},
+    "no_repair": {"fr": ["pas de réparation"], "en": ["no fast repair"]},
+    "windshield": {"fr": ["pare-brise", "nettoie le pare-brise"], "en": ["tear off", "clean the windshield"]},
+    "clear_stop": {"fr": ["annule l'arrêt", "rien au stand"], "en": ["clear the stop", "clear all"]},
+    "wet_tires": {"fr": ["pneus pluie"], "en": ["wet tires"]},
+    "dry_tires": {"fr": ["pneus secs"], "en": ["dry tires"]},
+    "pit_status": {"fr": ["résumé de l'arrêt", "arrêt prévu"], "en": ["pit status", "pit plan"]},
 }
+PIT_COMMANDS = {k for k in COMMANDS if k.startswith(("tires_", "pressure_", "fuel_", "wet_", "dry_"))
+                or k in ("repair", "no_repair", "windshield", "clear_stop", "pit_status")}
+# nombres dits dans les commandes ({n} : psi, {l} : litres, par 5) — mots connus des modèles Vosk
+NUMBERS = {
+    "fr": {1: "un", 2: "deux", 3: "trois", 4: "quatre", 5: "cinq", 10: "dix", 15: "quinze", 20: "vingt",
+           25: "vingt-cinq", 30: "trente", 35: "trente-cinq", 40: "quarante", 45: "quarante-cinq", 50: "cinquante",
+           55: "cinquante-cinq", 60: "soixante", 65: "soixante-cinq", 70: "soixante-dix", 75: "soixante-quinze",
+           80: "quatre-vingts", 85: "quatre-vingt-cinq", 90: "quatre-vingt-dix"},
+    "en": {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 10: "ten", 15: "fifteen", 20: "twenty",
+           25: "twenty five", 30: "thirty", 35: "thirty five", 40: "forty", 45: "forty five", 50: "fifty",
+           55: "fifty five", 60: "sixty", 65: "sixty five", 70: "seventy", 75: "seventy five", 80: "eighty",
+           85: "eighty five", 90: "ninety"},
+}
+SLOTS = {"{n}": range(1, 6), "{l}": range(5, 95, 5)}   # psi 1 à 5; litres 5 à 90
 NO_LAPS = 32767        # SessionLapsRemainEx quand la course est au temps
 
 
+def phrasebook(lang):
+    """Toutes les phrases reconnues → (clé de commande, nombre ou None). Les {n} / {l} sont développés."""
+    book = {}
+    for key, c in COMMANDS.items():
+        for p in c[lang]:
+            slot = next((s for s in SLOTS if s in p), None)
+            if slot is None:
+                book[p] = (key, None)
+            else:
+                for v in SLOTS[slot]:
+                    book[p.replace(slot, NUMBERS[lang][v])] = (key, v)
+    return book
+
+
 def phrases(lang):
-    return [p for c in COMMANDS.values() for p in c[lang]]
+    return list(phrasebook(lang))
 
 
 def match(heard, lang):
-    """Texte reconnu → clé de commande (ou None)."""
-    heard = heard.strip().lower()
-    for key, c in COMMANDS.items():
-        if heard in c[lang]:
-            return key
-    return None
+    """Texte reconnu → (clé de commande, nombre ou None), ou (None, None)."""
+    return phrasebook(lang).get(" ".join(heard.lower().split()), (None, None))
 
 
 def lap_time(seconds, lang):
