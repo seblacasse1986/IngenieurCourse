@@ -36,7 +36,7 @@ class Race:
         self.voice.log(f"[toi] {text or '…'}")
         if key is None:
             reply, params = "not_understood", {}
-        elif key in ("gap_ahead", "gap_behind", "gaps"):
+        elif key in ("gap_ahead", "gap_behind", "gaps", "driver_ahead", "driver_behind"):
             for reply, params in self.gaps.answer(key, self.last, self.session, self.voice.lang):
                 self.voice.say(reply, **params)
             return

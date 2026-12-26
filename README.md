@@ -13,7 +13,8 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
   |---|---|---|
   | Essence | combien d'essence · essence · niveau d'essence · carburant | how much fuel · fuel · fuel status |
   | Position | position · ma position · quelle position | position · my position · what position |
-  | Écarts | écart devant · écart derrière · écarts (les deux) · qui est devant · qui est derrière | gap ahead · gap behind · gaps · who is ahead · who is behind |
+  | Écarts | écart devant · écart derrière · écarts (les deux) | gap ahead · gap behind · gaps |
+  | Pilote devant / derrière (iRating, licence, SR) | qui est devant · info devant · pilote devant · qui est derrière · info derrière · pilote derrière | who is ahead · who is in front · driver ahead · who is behind · driver behind |
   | Dernier tour | dernier tour · temps du dernier tour | last lap · last lap time |
   | Meilleur tour | meilleur tour · temps du meilleur tour | best lap · best lap time |
   | Fin de course | tours restants · combien de tours · temps restant | laps remaining · how many laps · time remaining |

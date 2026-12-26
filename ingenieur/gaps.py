@@ -21,12 +21,24 @@ ALERT_EVERY = 2       # tours entre deux annonces automatiques du même côté
 
 
 def parse_session(info):
-    """Noms des pilotes {CarIdx: nom}, types de séance {SessionNum: type}, temps au tour estimé."""
-    drivers = {int(i): name.strip().strip('"') for i, name in re.findall(r"CarIdx:\s*(\d+)\s*\n\s*UserName:\s*([^\n]+)", info)}
+    """Noms des pilotes {CarIdx: nom}, fiches {CarIdx: {irating, lic, sr}}, types de séance {SessionNum: type},
+    temps au tour estimé."""
+    drivers, profiles = {}, {}
+    for block in re.split(r"\n\s*- CarIdx:", info)[1:]:
+        idx = re.match(r"\s*(\d+)", block)
+        name = re.search(r"\n\s*UserName:\s*([^\n]*)", block)
+        if not idx or not name:
+            continue
+        i = int(idx[1])
+        drivers[i] = name[1].strip().strip('"')
+        ir = re.search(r"\n\s*IRating:\s*(\d+)", block)
+        lic = re.search(r"\n\s*LicString:\s*([A-Z]+)\s+([\d.]+)", block)
+        profiles[i] = {"irating": int(ir[1]) if ir else 0,
+                       "lic": lic[1] if lic else None, "sr": float(lic[2]) if lic else None}
     types = {int(n): t.strip().strip('"') for n, t in
              re.findall(r"SessionNum:\s*(\d+)\s*\n(?:\s+\w+:[^\n]*\n)*?\s+SessionType:\s*([^\n]+)", info)}
     est = re.search(r"DriverCarEstLapTime:\s*([\d.]+)", info)
-    return {"drivers": drivers, "session_types": types, "est_lap": float(est[1]) if est else None}
+    return {"drivers": drivers, "profiles": profiles, "session_types": types, "est_lap": float(est[1]) if est else None}
 
 
 def short_name(full):
@@ -131,13 +143,26 @@ class Gaps:
         params["d"] = max(1, round(abs(rate) * 10))
         return f"gap_{side}_{'closing' if rate > 0 else 'opening'}", params
 
+    def profile(self, side, idx, session, lang):
+        """« Devant, Martin : 2345 d'iRating, licence B, SR 3,4 »."""
+        p = session.get("profiles", {}).get(idx, {})
+        params = {"name": short_name(session.get("drivers", {}).get(idx))}
+        if not p.get("irating") or not p.get("lic"):
+            return f"driver_{side}_unknown", params
+        return f"driver_{side}", {**params, "ir": p["irating"], "lic": p["lic"], "sr": num(p["sr"], lang)}
+
     def answer(self, key, snap, session, lang):
-        """Commande vocale (gap_ahead, gap_behind, gaps) → liste de (phrase, paramètres)."""
+        """Commande vocale (gap_ahead, gap_behind, gaps, driver_ahead, driver_behind) → liste de (phrase, paramètres)."""
         if snap is None or "CarIdxLap" not in snap:
             return [("no_data", {})]
         ahead, behind, ranked = neighbours(snap)
         if not ranked:
             return [("gap_no_position", {})]
+        if key in ("driver_ahead", "driver_behind"):
+            side, idx = ("ahead", ahead) if key == "driver_ahead" else ("behind", behind)
+            if idx is None:
+                return [("gap_leader" if side == "ahead" else "gap_last", {})]
+            return [self.profile(side, idx, session, lang)]
         sides = {"gap_ahead": ["ahead"], "gap_behind": ["behind"], "gaps": ["ahead", "behind"]}[key]
         out = []
         for side in sides:

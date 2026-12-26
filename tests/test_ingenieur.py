@@ -374,10 +374,17 @@ DriverInfo:
  Drivers:
  - CarIdx: 0
    UserName: Alice Martin
+   CarNumber: "12"
+   IRating: 2345
+   LicLevel: 14
+   LicString: B 3.41
  - CarIdx: 1
    UserName: Moi Pilote
+   IRating: 1800
+   LicString: C 2.50
  - CarIdx: 2
    UserName: Bob Tremblay2
+   IRating: 0
 """
 
 
@@ -442,11 +449,21 @@ class GapsTest(unittest.TestCase):
         g.update(race_snap(3, 2.0, 1.0, pit=(False, True, False)), self.session)   # moi aux stands
         self.assertEqual(g.hist, {})
 
+    def test_driver_profile(self):
+        self.assertEqual(self.session["profiles"][0], {"irating": 2345, "lic": "B", "sr": 3.41})
+        g, snap = self.gaps.Gaps(), race_snap(3, 2.0, 4.0)
+        self.assertEqual(g.answer("driver_ahead", snap, self.session, "fr"),
+                         [("driver_ahead", {"name": "Martin", "ir": 2345, "lic": "B", "sr": "3,4"})])
+        self.assertEqual(g.answer("driver_behind", snap, self.session, "fr"),
+                         [("driver_behind_unknown", {"name": "Tremblay"})])
+
     def test_commands_match(self):
         from ingenieur.commands import match
         self.assertEqual(match("écart derrière", "fr"), ("gap_behind", None))
         self.assertEqual(match("gap ahead", "en"), ("gap_ahead", None))
         self.assertEqual(match("les écarts", "fr"), ("gaps", None))
+        self.assertEqual(match("qui est devant", "fr"), ("driver_ahead", None))
+        self.assertEqual(match("driver behind", "en"), ("driver_behind", None))
 
 
 class PhrasesTest(unittest.TestCase):
