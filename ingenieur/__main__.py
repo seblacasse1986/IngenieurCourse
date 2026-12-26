@@ -1,0 +1,89 @@
+"""Ingénieur de course pour iRacing : spotter et ingénieur.
+
+    python -m ingenieur                         # en direct, pendant une session iRacing
+    python -m ingenieur --lang en               # en anglais
+    python -m ingenieur --replay FICHIER.ibt    # rejoue une télémétrie enregistrée (--speed 10, --mute)
+"""
+import argparse
+import sys
+import time
+
+from .engineer import FuelEngineer
+from .irsdk import IbtFile, LiveSdk
+from .spotter import Spotter
+from .voice import Voice
+
+
+class Race:
+    """Relie la télémétrie aux rôles (spotter, ingénieur) et à la voix."""
+
+    def __init__(self, voice):
+        self.voice = voice
+        self.spotter = Spotter()
+        self.fuel = FuelEngineer()
+        self.clock = 0.0
+
+    def step(self, snap):
+        self.clock = snap.get("SessionTime", 0.0)
+        for key in self.spotter.update(snap.get("CarLeftRight"), self.clock, snap.get("IsOnTrack", False),
+                                       snap.get("Speed", 0.0), snap.get("OnPitRoad", False)):
+            self.voice.say_now(key)
+        for key, params in self.fuel.update(snap):
+            self.voice.say(key, **params)
+
+
+def stamp(race):
+    def log(msg):
+        m, s = divmod(int(race.clock), 60)
+        print(f"{m:3d}:{s:02d}  {msg}", flush=True)
+    return log
+
+
+def run_replay(path, race, speed):
+    ibt = IbtFile(path)
+    tick = 1 / (ibt.layout.tick_rate or 60)
+    print(f"Reprise : {path} ({len(ibt)} images, {len(ibt) * tick / 60:.0f} min)")
+    for snap in ibt:
+        race.step(snap)
+        if speed:
+            time.sleep(tick / speed)
+    time.sleep(1)   # laisse finir la dernière phrase
+
+
+def run_live(race):
+    sdk, was = LiveSdk(), None
+    print("En attente d'iRacing… (Ctrl+C pour quitter)")
+    while True:
+        snap = sdk.wait()
+        on = sdk.connected()
+        if on != was:
+            print("iRacing connecté." if on else "iRacing déconnecté, en attente…", flush=True)
+            if on:
+                race.voice.say("connected")
+            was = on
+        if snap is not None:
+            race.step(snap)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="ingenieur", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--lang", choices=("fr", "en"), default="fr")
+    p.add_argument("--replay", metavar="FICHIER.ibt")
+    p.add_argument("--speed", type=float, default=1.0, help="vitesse de la reprise (0 = le plus vite possible)")
+    p.add_argument("--mute", action="store_true", help="texte seulement, sans voix")
+    a = p.parse_args(argv)
+    race = Race(None)
+    voice = Voice(a.lang, mute=a.mute, log=stamp(race))
+    race.voice = voice
+    if not a.mute:
+        print(f"Préparation de la voix ({voice.lang})…", flush=True)
+        voice.prerender()
+    try:
+        run_replay(a.replay, race, a.speed) if a.replay else run_live(race)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

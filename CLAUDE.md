@@ -1,0 +1,34 @@
+# Ingénieur de course (iRacing)
+
+Application Windows qui remplace CrewChief pour l'utilisateur : spotter, ingénieur de course, commandes vocales. Projet original : ne pas reprendre le code, les sons ni le nom de CrewChief. Langue des échanges : français.
+
+## Décisions (2026-12-26)
+
+- **iRacing seulement** pour commencer (télémétrie par mémoire partagée `Local\IRSDKMemMapFileName`). D'autres simulateurs plus tard, peut-être.
+- **Bilingue** : voix et commandes en français et en anglais (`--lang fr|en`). Chaque phrase a ses deux versions dans `voice.PHRASES` (un test le vérifie).
+- **Ingénieur à deux niveaux** : commandes vocales fixes, hors ligne, pour l'urgent (essence, écarts); IA conversationnelle (Claude) pour les questions ouvertes (stratégie, analyse), plus tard.
+- **Python 3.12, bibliothèque standard autant que possible** (mmap, struct, ctypes, winsound). Une dépendance doit être justifiée.
+- L'utilisateur préfère avancer par petits incréments, un point à la fois, avec peu de questions. Après chaque incrément : tests, puis commit et push sur https://github.com/seblacasse1986/IngenieurCourse.
+
+## Architecture
+
+- `ingenieur/irsdk.py` : lecture du format irsdk (en-tête, variables, tampons), commun à la mémoire partagée (`LiveSdk`, attend l'événement `Local\IRSDKDataValidEvent`, prend le tampon au `tickCount` le plus récent) et aux fichiers `.ibt` (`IbtFile`, sous-en-tête disque à l'octet 112).
+- `ingenieur/spotter.py` : logique pure sur `CarLeftRight` (0 off, 1 dégagé, 2 gauche, 3 droite, 4 des deux côtés, 5 deux à gauche, 6 deux à droite). Un état doit tenir 50 ms (anti-scintillement), rappel « toujours là » aux 4 s, muet si aux puits, hors piste ou < 8 m/s.
+- `ingenieur/engineer.py` : essence. Moyenne des 3 derniers tours valides (pas au stand, pas de ravitaillement, > 0,1 L, à ±50 % de la moyenne : les séances d'essais ont des resets qui remontent l'essence).
+- `ingenieur/voice.py` : rendu SAPI (PowerShell `System.Speech`, en lot) vers un cache WAV dans `%LOCALAPPDATA%\IngenieurCourse\voice` (nom = hash de culture, vitesse, texte); lecture `winsound`. `say_now` (spotter, `SND_ASYNC`, coupe le reste), `say` (file d'attente, `SND_NOSTOP`, message périmé après 10 s).
+- `ingenieur/__main__.py` : boucle en direct ou reprise `.ibt` (`--speed`, `--mute`).
+
+## À savoir
+
+- Les `.ibt` (environ 690 dans `Documents\iRacing\telemetry`) n'ont **que la voiture du pilote** : pas de `CarLeftRight`, pas de `CarIdx*`. Le spotter et tout ce qui touche les autres voitures (écarts, positions) se testent en direct ou par tests unitaires.
+- Windows n'a que les voix SAPI anglaises (David, Zira) et un seul moteur de reconnaissance (en-US).
+- Python : `%LOCALAPPDATA%\Programs\Python\Python312\python.exe` (la commande `python` du poste pointe vers le Microsoft Store).
+
+## Feuille de route
+
+1. ~~Télémétrie (direct + reprise), voix, spotter, essence~~ (fait le 2026-12-26).
+2. Voix française (Piper hors ligne, ou voix Windows française).
+3. Ingénieur : écarts devant/derrière, positions, drapeaux, fin de course (tours ou temps restants), temps au tour.
+4. Commandes vocales (bouton du volant pour parler; reconnaissance hors ligne fr/en, liste de commandes fixes).
+5. IA conversationnelle (Claude) pour les questions ouvertes.
+6. Réglages (volume, verbosité, bouton), interface simple, démarrage avec iRacing.

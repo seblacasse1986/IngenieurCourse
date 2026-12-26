@@ -1,0 +1,126 @@
+"""Voix : phrases en français et en anglais, rendues une fois en WAV (voix Windows SAPI), puis jouées sans délai.
+
+Deux canaux : say_now() (spotter) coupe tout et parle tout de suite; say() (ingénieur) attend son tour.
+"""
+import hashlib
+import json
+import os
+import queue
+import subprocess
+import tempfile
+import threading
+import time
+import winsound
+
+PHRASES = {
+    "car_left": {"fr": "Voiture à gauche", "en": "Car left"},
+    "car_right": {"fr": "Voiture à droite", "en": "Car right"},
+    "clear_left": {"fr": "Dégagé à gauche", "en": "Clear left"},
+    "clear_right": {"fr": "Dégagé à droite", "en": "Clear right"},
+    "clear_all": {"fr": "Dégagé", "en": "Clear all round"},
+    "three_wide_middle": {"fr": "Trois de front, tu es au milieu", "en": "Three wide, you're in the middle"},
+    "three_wide_left": {"fr": "Trois de front, tu es à gauche", "en": "Three wide, you're on the left"},
+    "three_wide_right": {"fr": "Trois de front, tu es à droite", "en": "Three wide, you're on the right"},
+    "still_there": {"fr": "Toujours là", "en": "Still there"},
+    "fuel_laps": {"fr": "Essence pour {n} tours", "en": "Fuel for {n} laps"},
+    "fuel_last_lap": {"fr": "Dernier tour d'essence, rentre au stand", "en": "Last lap of fuel, box this lap"},
+    "connected": {"fr": "Radio en ligne", "en": "Radio check, I'm here"},
+}
+CULTURES = {"fr": "fr-FR", "en": "en-US"}
+PRERENDER = {"fuel_laps": [{"n": n} for n in range(1, 41)]}   # nombres courants, rendus d'avance
+STALE = 10.0     # s : un message de l'ingénieur plus vieux que ça n'est plus dit
+RATE = 2         # vitesse de la voix SAPI (-10 à 10)
+
+RENDER_PS1 = r"""
+param([string]$jobs, [string]$culture, [int]$rate)
+Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$v = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -eq $culture } | Select-Object -First 1
+if ($v) { $s.SelectVoice($v.VoiceInfo.Name) }
+$s.Rate = $rate
+foreach ($j in (Get-Content -Raw -Encoding UTF8 $jobs | ConvertFrom-Json)) { $s.SetOutputToWaveFile($j.path); $s.Speak($j.text) }
+$s.SetOutputToNull()
+"""
+LIST_PS1 = ("Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer)"
+            ".GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Culture.Name }")
+
+
+def text(key, lang, **params):
+    return PHRASES[key][lang].format(**params)
+
+
+def installed_cultures():
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", LIST_PS1], capture_output=True, text=True)
+    return set(out.stdout.split())
+
+
+class Voice:
+    def __init__(self, lang="fr", mute=False, cache_dir=None, log=print):
+        self.log, self.mute = log, mute
+        self.cache = cache_dir or os.path.join(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()), "IngenieurCourse", "voice")
+        os.makedirs(self.cache, exist_ok=True)
+        self.lang = lang
+        if not mute:
+            have = installed_cultures()
+            if CULTURES[lang] not in have:
+                fallback = next((l for l, c in CULTURES.items() if c in have), None)
+                self.log(f"[voix] aucune voix {CULTURES[lang]} installée sur Windows"
+                         + (f" : on parle en {fallback}" if fallback else ""))
+                self.lang = fallback or lang
+        self.queue = queue.Queue()
+        threading.Thread(target=self._worker, daemon=True).start()
+
+    # --- rendu -----------------------------------------------------------------
+    def path(self, phrase):
+        h = hashlib.sha1(f"{CULTURES[self.lang]}|{RATE}|{phrase}".encode()).hexdigest()[:16]
+        return os.path.join(self.cache, h + ".wav")
+
+    def render(self, phrases):
+        jobs = [{"text": p, "path": self.path(p)} for p in dict.fromkeys(phrases) if not os.path.exists(self.path(p))]
+        if not jobs or self.mute:
+            return
+        with tempfile.TemporaryDirectory() as tmp:
+            ps1, js = os.path.join(tmp, "render.ps1"), os.path.join(tmp, "jobs.json")
+            with open(ps1, "w", encoding="utf-8-sig") as fh:
+                fh.write(RENDER_PS1)
+            with open(js, "w", encoding="utf-8") as fh:
+                json.dump(jobs, fh, ensure_ascii=False)
+            subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1,
+                            "-jobs", js, "-culture", CULTURES[self.lang], "-rate", str(RATE)],
+                           capture_output=True, check=False)
+
+    def prerender(self):
+        phrases = [text(k, self.lang) for k in PHRASES if k not in PRERENDER]
+        phrases += [text(k, self.lang, **p) for k, ps in PRERENDER.items() for p in ps]
+        t0 = time.time()
+        self.render(phrases)
+        missing = [p for p in phrases if not os.path.exists(self.path(p))]
+        if missing and not self.mute:
+            self.log(f"[voix] {len(missing)} phrases non rendues (voix Windows indisponible?)")
+        return time.time() - t0
+
+    # --- parole ----------------------------------------------------------------
+    def say_now(self, key, **params):
+        """Spotter : coupe ce qui joue et parle tout de suite."""
+        phrase = text(key, self.lang, **params)
+        self.log(f"[spotter] {phrase}")
+        if not self.mute and os.path.exists(self.path(phrase)):
+            winsound.PlaySound(self.path(phrase), winsound.SND_FILENAME | winsound.SND_ASYNC)
+
+    def say(self, key, **params):
+        """Ingénieur : attend que le canal soit libre."""
+        phrase = text(key, self.lang, **params)
+        self.log(f"[ingénieur] {phrase}")
+        if not self.mute:
+            self.queue.put((time.time(), phrase))
+
+    def _worker(self):
+        while True:
+            t, phrase = self.queue.get()
+            self.render([phrase])
+            while time.time() - t < STALE:
+                try:   # SND_NOSTOP : ne coupe pas le spotter; échoue si un son joue déjà → on réessaie
+                    winsound.PlaySound(self.path(phrase), winsound.SND_FILENAME | winsound.SND_NOSTOP)
+                    break
+                except RuntimeError:
+                    time.sleep(0.2)

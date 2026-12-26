@@ -1,0 +1,154 @@
+"""Tests : python -m unittest discover -s tests"""
+import os
+import struct
+import tempfile
+import unittest
+
+from ingenieur import irsdk
+from ingenieur.engineer import FuelEngineer
+from ingenieur.irsdk import LR_BOTH, LR_CLEAR, LR_LEFT, LR_OFF, LR_RIGHT, LR_TWO_LEFT, LR_TWO_RIGHT, IbtFile
+from ingenieur.spotter import STABLE, STILL_THERE, Spotter
+from ingenieur.voice import PHRASES, PRERENDER, text
+
+
+def drive(spotter, states, dt=0.02, **kw):
+    """Fait rouler le spotter sur une suite d'états (chacun tenu `hold` secondes) → messages dits."""
+    out, t = [], 0.0
+    for state, hold in states:
+        end = t + hold
+        while t < end:
+            out += spotter.update(state, t, **kw)
+            t += dt
+    return out
+
+
+class SpotterTest(unittest.TestCase):
+    def test_overtake_on_left(self):
+        said = drive(Spotter(), [(LR_CLEAR, 1), (LR_LEFT, 2), (LR_CLEAR, 1)])
+        self.assertEqual(said, ["car_left", "clear_left"])
+
+    def test_three_wide_then_clear_one_side(self):
+        said = drive(Spotter(), [(LR_CLEAR, 1), (LR_RIGHT, 1), (LR_BOTH, 1), (LR_LEFT, 1), (LR_CLEAR, 1)])
+        self.assertEqual(said, ["car_right", "three_wide_middle", "clear_right", "clear_left"])
+
+    def test_two_cars_same_side(self):
+        said = drive(Spotter(), [(LR_CLEAR, 1), (LR_LEFT, 1), (LR_TWO_LEFT, 1), (LR_LEFT, 1), (LR_CLEAR, 1)])
+        self.assertEqual(said, ["car_left", "three_wide_right", "clear_left"])   # 2 → 1 à gauche : silence
+        said = drive(Spotter(), [(LR_CLEAR, 1), (LR_TWO_RIGHT, 1), (LR_CLEAR, 1)])
+        self.assertEqual(said, ["three_wide_left", "clear_right"])
+
+    def test_flicker_ignored(self):
+        """Un état d'une seule image (plus court que STABLE) n'est pas annoncé."""
+        said = drive(Spotter(), [(LR_CLEAR, 1), (LR_LEFT, STABLE / 2), (LR_CLEAR, 1)], dt=STABLE / 2)
+        self.assertEqual(said, [])
+
+    def test_still_there_reminder(self):
+        said = drive(Spotter(), [(LR_CLEAR, 1), (LR_RIGHT, STILL_THERE * 2 + 0.5), (LR_CLEAR, 1)])
+        self.assertEqual(said, ["car_right", "still_there", "still_there", "clear_right"])
+
+    def test_silent_in_pits_slow_or_off(self):
+        self.assertEqual(drive(Spotter(), [(LR_LEFT, 2)], on_pit_road=True), [])
+        self.assertEqual(drive(Spotter(), [(LR_LEFT, 2)], speed=3.0), [])
+        self.assertEqual(drive(Spotter(), [(LR_OFF, 1), (None, 1)]), [])
+
+    def test_car_already_there_when_activated(self):
+        """Sortie des puits avec une voiture à côté : on l'annonce."""
+        self.assertEqual(drive(Spotter(), [(LR_LEFT, 1)]), ["car_left"])
+
+
+def laps(fuels, pit_laps=(), start_lap=1):
+    """Images simulées : une fin de tour par niveau d'essence donné."""
+    out = []
+    for i, f in enumerate(fuels):
+        lap = start_lap + i
+        out.append({"Lap": lap, "FuelLevel": f, "OnPitRoad": lap in pit_laps, "IsOnTrack": True})
+        out.append({"Lap": lap, "FuelLevel": f - 0.01, "OnPitRoad": False, "IsOnTrack": True})
+    return out
+
+
+class FuelTest(unittest.TestCase):
+    def run_all(self, frames):
+        e, said = FuelEngineer(), []
+        for fr in frames:
+            said += e.update(fr)
+        return e, said
+
+    def test_laps_left_announced(self):
+        e, said = self.run_all(laps([40.0, 37.0, 34.0, 31.0]))
+        self.assertAlmostEqual(e.per_lap(), 3.0, places=1)
+        self.assertEqual(said[0], ("fuel_laps", {"n": 12, "per_lap": 3.0}))   # 37 / 3 → 12 tours
+
+    def test_every_lap_when_low(self):
+        _, said = self.run_all(laps([15.0, 12.0, 9.0, 6.0, 3.0, 1.0]))
+        self.assertEqual([s[0] for s in said], ["fuel_laps", "fuel_laps", "fuel_laps", "fuel_laps", "fuel_last_lap"])
+
+    def test_pit_lap_and_refuel_not_counted(self):
+        frames = laps([40.0, 37.0, 34.0], pit_laps={3}) + laps([60.0, 57.0], start_lap=4)
+        e, _ = self.run_all(frames)
+        self.assertEqual(list(e.usage), [3.0, 3.0])   # tours 1→2, 4→5 seulement (tour 3 au stand, ravitaillement)
+
+    def test_parked_and_reset_laps_ignored(self):
+        """Voiture arrêtée (0 L) ou reset (essence qui saute) : hors moyenne."""
+        e, _ = self.run_all(laps([40.0, 37.0, 34.0, 34.0, 34.0, 34.0, 31.0, 30.9, 28.0]))
+        self.assertEqual([round(u, 1) for u in e.usage], [3.0, 3.0, 2.9])   # 0 L (3 tours) et 0,1 L écartés
+        self.assertEqual(int(e.laps_left(28.0)), 9)
+
+    def test_announce_every_five_laps_counts_all_laps(self):
+        fuels = [100.0 - 2 * i for i in range(12)]
+        _, said = self.run_all(laps(fuels))
+        self.assertEqual(len(said), 3)   # tours 2, 7, 12 (marge > 5 tours)
+
+    def test_off_track_resets(self):
+        e = FuelEngineer()
+        for fr in laps([40.0, 37.0]):
+            e.update(fr)
+        e.update({"Lap": 2, "FuelLevel": 37.0, "IsOnTrack": False})
+        self.assertIsNone(e.lap)
+
+
+def write_ibt(path, rows):
+    """Petit .ibt synthétique : variables SessionTime (double), Lap (int), FuelLevel (float)."""
+    vars_ = [("SessionTime", 5, 0), ("Lap", 2, 8), ("FuelLevel", 4, 12)]
+    buf_len, var_off = 16, 144
+    sess = b"WeekendInfo:\n TrackName: test\n\0"
+    sess_off = var_off + len(vars_) * irsdk.VARHEADER.size
+    data_off = sess_off + len(sess)
+    out = bytearray(data_off + buf_len * len(rows))
+    irsdk.HEADER.pack_into(out, 0, 2, 1, 60, 1, len(sess), sess_off, len(vars_), var_off, 1, buf_len, 0, 0)
+    irsdk.VARBUF.pack_into(out, irsdk.VARBUF_OFFSET, 0, data_off, 0, 0)
+    irsdk.DISK_SUBHEADER.pack_into(out, irsdk.DISK_SUBHEADER_OFFSET, 0, 0.0, 1.0, 1, len(rows))
+    for i, (name, typ, off) in enumerate(vars_):
+        irsdk.VARHEADER.pack_into(out, var_off + i * irsdk.VARHEADER.size, typ, off, 1, False, name.encode(), b"", b"")
+    out[sess_off:sess_off + len(sess)] = sess
+    for r, (t, lap, fuel) in enumerate(rows):
+        struct.pack_into("<dif", out, data_off + r * buf_len, t, lap, fuel)
+    with open(path, "wb") as fh:
+        fh.write(out)
+
+
+class IbtTest(unittest.TestCase):
+    def test_read_synthetic_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "t.ibt")
+            write_ibt(path, [(0.0, 1, 40.0), (1 / 60, 1, 39.5), (2 / 60, 2, 37.0)])
+            ibt = IbtFile(path)
+            snaps = list(ibt)
+            self.assertEqual(len(snaps), 3)
+            self.assertEqual(snaps[2]["Lap"], 2)
+            self.assertAlmostEqual(snaps[1]["FuelLevel"], 39.5)
+            self.assertIn("TrackName: test", ibt.session_info)
+            self.assertIsNone(snaps[0].get("CarLeftRight"))
+            ibt.close()
+
+
+class PhrasesTest(unittest.TestCase):
+    def test_every_phrase_in_both_languages(self):
+        for key, langs in PHRASES.items():
+            self.assertEqual(set(langs), {"fr", "en"}, key)
+        self.assertEqual(text("fuel_laps", "fr", n=7), "Essence pour 7 tours")
+        for key in PRERENDER:
+            self.assertIn(key, PHRASES)
+
+
+if __name__ == "__main__":
+    unittest.main()
