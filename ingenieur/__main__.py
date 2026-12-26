@@ -8,7 +8,7 @@ import argparse
 import sys
 import time
 
-from . import commands, pit
+from . import commands, pit, settings
 from .engineer import FuelEngineer
 from .irsdk import IbtFile, LiveSdk
 from .spotter import Spotter
@@ -18,8 +18,9 @@ from .voice import Voice
 class Race:
     """Relie la télémétrie aux rôles (spotter, ingénieur) et à la voix."""
 
-    def __init__(self, voice):
+    def __init__(self, voice, spotter=True, fuel=True):
         self.voice = voice
+        self.spotter_on, self.fuel_on = spotter, fuel   # annonces automatiques (réglages)
         self.spotter = Spotter()
         self.fuel = FuelEngineer()
         self.clock = 0.0
@@ -44,9 +45,11 @@ class Race:
         self.clock = snap.get("SessionTime", 0.0)
         for key in self.spotter.update(snap.get("CarLeftRight"), self.clock, snap.get("IsOnTrack", False),
                                        snap.get("Speed", 0.0), snap.get("OnPitRoad", False)):
-            self.voice.say_now(key)
-        for key, params in self.fuel.update(snap):
-            self.voice.say(key, **params)
+            if self.spotter_on:
+                self.voice.say_now(key)
+        for key, params in self.fuel.update(snap):   # toujours calculé : les commandes vocales en ont besoin
+            if self.fuel_on:
+                self.voice.say(key, **params)
 
 
 def stamp(race):
@@ -103,21 +106,22 @@ def start_listener(race, a):
 
 
 def main(argv=None):
+    cfg = settings.load()   # réglages de l'interface (parametres.bat); les options ci-dessous ont priorité
     p = argparse.ArgumentParser(prog="ingenieur", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--lang", choices=("fr", "en"), default="fr")
+    p.add_argument("--lang", choices=("fr", "en"), default=cfg["lang"])
     p.add_argument("--replay", metavar="FICHIER.ibt")
     p.add_argument("--speed", type=float, default=1.0, help="vitesse de la reprise (0 = le plus vite possible)")
     p.add_argument("--mute", action="store_true", help="texte seulement, sans voix")
-    p.add_argument("--ptt", default="E", metavar="TOUCHE", help="touche du push-to-talk (défaut : E)")
+    p.add_argument("--ptt", default=cfg["ptt"], metavar="TOUCHE", help=f"touche du push-to-talk (réglée : {cfg['ptt']})")
     p.add_argument("--no-ptt", action="store_true", help="sans commandes vocales")
     a = p.parse_args(argv)
-    race = Race(None)
-    voice = Voice(a.lang, mute=a.mute, log=stamp(race))
+    race = Race(None, spotter=cfg["spotter"], fuel=cfg["fuel"])
+    voice = Voice(a.lang, mute=a.mute, log=stamp(race), rate=cfg["rate"], volume=cfg["volume"])
     race.voice = voice
     if not a.mute:
         print(f"Préparation de la voix ({voice.lang})…", flush=True)
         voice.prerender()
-    if not a.no_ptt:
+    if cfg["voice_commands"] and not a.no_ptt:
         start_listener(race, a)
     try:
         run_replay(a.replay, race, a.speed) if a.replay else run_live(race)

@@ -319,6 +319,25 @@ class PitTest(unittest.TestCase):
             self.assertIn(r, PHRASES, r)
 
 
+class SettingsTest(unittest.TestCase):
+    def test_roundtrip_and_defaults(self):
+        from ingenieur import settings
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "sub", "settings.json")
+            self.assertEqual(settings.load(f), settings.DEFAULTS)          # absent → défauts
+            settings.save({**settings.DEFAULTS, "lang": "en", "ptt": "q", "volume": 70}, f)
+            got = settings.load(f)
+            self.assertEqual((got["lang"], got["ptt"], got["volume"]), ("en", "Q", 70))
+            with open(f, "w") as fh:
+                fh.write("pas du json")
+            self.assertEqual(settings.load(f), settings.DEFAULTS)          # illisible → défauts
+
+    def test_clean_rejects_bad_values(self):
+        from ingenieur.settings import DEFAULTS, clean
+        got = clean({"lang": "de", "ptt": "F1", "volume": 300, "rate": -50, "spotter": "non", "x": 1})
+        self.assertEqual(got, {**DEFAULTS, "volume": 100, "rate": -10})
+
+
 class PhrasesTest(unittest.TestCase):
     def test_every_phrase_in_both_languages(self):
         for key, langs in PHRASES.items():

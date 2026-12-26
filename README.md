@@ -35,6 +35,7 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
 Python 3.12. Pour les commandes vocales : `pip install -r requirements.txt` (vosk, sounddevice). Les modèles de reconnaissance (~40 Mo par langue) se téléchargent au premier lancement.
 
 ```
+parametres.bat                           # double-clic : fenêtre de réglages (bouton Démarrer)
 lancer.bat                               # double-clic : en direct, pendant une session iRacing
 python -m ingenieur                      # pareil, en ligne de commande
 python -m ingenieur --lang en            # en anglais
@@ -43,6 +44,8 @@ python -m ingenieur --replay "C:\Users\...\Documents\iRacing\telemetry\FICHIER.i
 python -m ingenieur --replay FICHIER.ibt --speed 0 --mute    # texte seulement, le plus vite possible
 python -m unittest discover -s tests     # tests
 ```
+
+Les réglages (langue, touche du push-to-talk, commandes vocales, spotter, annonces d'essence, volume, vitesse de la voix) sont enregistrés dans `%LOCALAPPDATA%\IngenieurCourse\settings.json`. Les options en ligne de commande ont priorité.
 
 La télémétrie en mémoire doit être activée dans iRacing (`irsdkEnableMem=1` dans `Documents\iRacing\app.ini`, c'est le cas par défaut).
 

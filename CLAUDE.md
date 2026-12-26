@@ -19,6 +19,7 @@ Application Windows qui remplace CrewChief pour l'utilisateur : spotter, ingéni
 - `ingenieur/listen.py` : push-to-talk (touche E par défaut, `GetAsyncKeyState`, fonctionne même si iRacing a le focus) et reconnaissance Vosk hors ligne limitée à une grammaire (les phrases de `commands.py` + `[unk]`). Micro : sounddevice 16 kHz mono. Modèles `vosk-model-small-fr-0.22` / `vosk-model-small-en-us-0.15` dans `%LOCALAPPDATA%\IngenieurCourse\models`, téléchargés au premier lancement. N'écoute que pendant l'appui : l'utilisateur parle à ses amis avec une autre touche (demandé le 2026-12-26).
 - `ingenieur/commands.py` : commandes (fr/en) → réponse (essence, position, dernier/meilleur tour, tours ou temps restants, radio). Réponses lues dans la dernière image de télémétrie.
 - `ingenieur/pit.py` : arrêt au stand (demandé le 2026-12-26). Commandes envoyées par `SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW("IRSDK_BROADCASTMSG"), MAKELONG(9 = PitCommand, mode), valeur)`; modes 0 tout effacer, 1 pare-brise, 2 essence (litres à ajouter), 3-6 pneus LF/RF/LR/RR (pression kPa, 0 = garder), 7 sans pneus, 8 réparation rapide, 9-11 effacer pare-brise/réparation/essence, 12 gomme (index de `DriverTires`). État lu dans `PitSvFlags`, `PitSv*P` (kPa), `PitSvFuel`; réservoir et gommes dans le YAML de session (`parse_session`). Les commandes avec nombre (`{n}` psi 1-5, `{l}` litres 5-90 par 5) sont développées en phrases par `commands.phrasebook`. **Envoi pas encore vérifié dans le simulateur** (fermé au moment du test) : le premier essai réel reste à faire.
+- `ingenieur/settings.py` + `ingenieur/gui.py` : réglages JSON dans `%LOCALAPPDATA%\IngenieurCourse\settings.json`, fenêtre tkinter (bibliothèque standard), `parametres.bat`. `__main__` s'en sert comme valeurs par défaut des options.
 - `ingenieur/__main__.py` : boucle en direct ou reprise `.ibt` (`--speed`, `--mute`).
 
 ## À savoir
@@ -36,4 +37,4 @@ Application Windows qui remplace CrewChief pour l'utilisateur : spotter, ingéni
 3. Ingénieur : écarts devant/derrière, positions, drapeaux, fin de course (tours ou temps restants), temps au tour.
 4. ~~Commandes vocales : push-to-talk (touche E), reconnaissance hors ligne fr/en, commandes fixes~~ (fait le 2026-12-26). Reste : bouton du volant comme touche, plus de commandes.
 5. IA conversationnelle (Claude) pour les questions ouvertes.
-6. Réglages (volume, verbosité, bouton), interface simple, démarrage avec iRacing.
+6. ~~Réglages et interface simple~~ (fait le 2026-12-26 : `gui.py` tkinter, `settings.py`, `parametres.bat`). Reste : bouton du volant, démarrage avec iRacing.

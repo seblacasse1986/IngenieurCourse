@@ -70,12 +70,13 @@ STALE = 10.0     # s : un message de l'ingénieur plus vieux que ça n'est plus 
 RATE = 2         # vitesse de la voix SAPI (-10 à 10)
 
 RENDER_PS1 = r"""
-param([string]$jobs, [string]$culture, [int]$rate)
+param([string]$jobs, [string]$culture, [int]$rate, [int]$volume)
 Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
 $v = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -eq $culture } | Select-Object -First 1
 if ($v) { $s.SelectVoice($v.VoiceInfo.Name) }
 $s.Rate = $rate
+$s.Volume = $volume
 foreach ($j in (Get-Content -Raw -Encoding UTF8 $jobs | ConvertFrom-Json)) { $s.SetOutputToWaveFile($j.path); $s.Speak($j.text) }
 $s.SetOutputToNull()
 """
@@ -100,8 +101,9 @@ def installed_cultures():
 
 
 class Voice:
-    def __init__(self, lang="fr", mute=False, cache_dir=None, log=print):
+    def __init__(self, lang="fr", mute=False, cache_dir=None, log=print, rate=RATE, volume=100):
         self.log, self.mute = log, mute
+        self.rate, self.volume = rate, volume
         self.cache = cache_dir or os.path.join(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()), "IngenieurCourse", "voice")
         os.makedirs(self.cache, exist_ok=True)
         self.lang = lang
@@ -117,7 +119,7 @@ class Voice:
 
     # --- rendu -----------------------------------------------------------------
     def path(self, phrase):
-        h = hashlib.sha1(f"{CULTURES[self.lang]}|{RATE}|{phrase}".encode()).hexdigest()[:16]
+        h = hashlib.sha1(f"{CULTURES[self.lang]}|{self.rate}|{self.volume}|{phrase}".encode()).hexdigest()[:16]
         return os.path.join(self.cache, h + ".wav")
 
     def render(self, phrases):
@@ -131,7 +133,7 @@ class Voice:
             with open(js, "w", encoding="utf-8") as fh:
                 json.dump(jobs, fh, ensure_ascii=False)
             subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1,
-                            "-jobs", js, "-culture", CULTURES[self.lang], "-rate", str(RATE)],
+                            "-jobs", js, "-culture", CULTURES[self.lang], "-rate", str(self.rate), "-volume", str(self.volume)],
                            capture_output=True, check=False)
 
     def prerender(self):

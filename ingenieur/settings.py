@@ -1,0 +1,52 @@
+"""Réglages de l'utilisateur, dans %LOCALAPPDATA%\\IngenieurCourse\\settings.json."""
+import json
+import os
+import tempfile
+
+DEFAULTS = {
+    "lang": "fr",           # fr | en
+    "ptt": "E",             # touche du push-to-talk (lettre ou chiffre)
+    "voice_commands": True, # écoute au push-to-talk
+    "spotter": True,        # annonces voiture à gauche / à droite
+    "fuel": True,           # annonces d'essence automatiques
+    "volume": 100,          # 0-100
+    "rate": 2,              # vitesse de la voix, -10 à 10
+}
+
+
+def path():
+    base = os.environ.get("LOCALAPPDATA", tempfile.gettempdir())
+    return os.path.join(base, "IngenieurCourse", "settings.json")
+
+
+def clean(data):
+    """Garde les clés connues, du bon type et dans les bornes; le reste prend la valeur par défaut."""
+    out = dict(DEFAULTS)
+    for k, default in DEFAULTS.items():
+        v = data.get(k, default)
+        if isinstance(default, bool):
+            out[k] = v if isinstance(v, bool) else default
+        elif isinstance(default, int):
+            out[k] = v if isinstance(v, int) and not isinstance(v, bool) else default
+        else:
+            out[k] = v if isinstance(v, str) and v else default
+    out["lang"] = out["lang"] if out["lang"] in ("fr", "en") else "fr"
+    out["ptt"] = out["ptt"].upper() if len(out["ptt"]) == 1 and out["ptt"].isalnum() else "E"
+    out["volume"] = max(0, min(100, out["volume"]))
+    out["rate"] = max(-10, min(10, out["rate"]))
+    return out
+
+
+def load(file=None):
+    try:
+        with open(file or path(), encoding="utf-8") as fh:
+            return clean(json.load(fh))
+    except (OSError, ValueError, AttributeError):
+        return dict(DEFAULTS)
+
+
+def save(data, file=None):
+    file = file or path()
+    os.makedirs(os.path.dirname(file), exist_ok=True)
+    with open(file, "w", encoding="utf-8") as fh:
+        json.dump(clean(data), fh, indent=2)
