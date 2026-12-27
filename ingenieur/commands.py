@@ -27,6 +27,10 @@ COMMANDS = {
     # --- stratégie (strategy.py) ---
     "strategy": {"fr": ["stratégie", "quand je m'arrête", "quel tour pour l'arrêt"],
                  "en": ["strategy", "when do i pit", "when should i box"]},
+    "pit_exit": {"fr": ["où je ressors", "sortie des stands", "où je ressors si je m'arrête"],
+                 "en": ["where do i come out", "pit exit", "where do i rejoin"]},
+    "service_together": {"fr": ["essence et pneus ensemble"], "en": ["fuel and tires together"]},
+    "service_split": {"fr": ["essence puis pneus"], "en": ["fuel then tires"]},
     "tire_advice": {"fr": ["conseil pneus", "état des pneus"], "en": ["tire advice", "tire status"]},
     "weather": {"fr": ["météo", "la météo", "est-ce qu'il pleut"], "en": ["weather", "is it raining"]},
     "rain_in": {"fr": ["pluie dans {m} minutes"], "en": ["rain in {m} minutes"]},
@@ -55,7 +59,7 @@ COMMANDS = {
 }
 PIT_COMMANDS = {k for k in COMMANDS if k.startswith(("tires_", "pressure_", "fuel_", "wet_", "dry_"))
                 or k in ("repair", "no_repair", "windshield", "clear_stop", "pit_status")}
-STRATEGY_COMMANDS = {"strategy", "tire_advice", "weather", "rain_in", "rain_cancel"}
+STRATEGY_COMMANDS = {"strategy", "pit_exit", "service_together", "service_split", "tire_advice", "weather", "rain_in", "rain_cancel"}
 # nombres dits dans les commandes ({n} : psi, {l} : litres, {m} : minutes) — mots connus des modèles Vosk
 NUMBERS = {
     "fr": {1: "un", 2: "deux", 3: "trois", 4: "quatre", 5: "cinq", 10: "dix", 15: "quinze", 20: "vingt",

@@ -8,7 +8,7 @@ import argparse
 import sys
 import time
 
-from . import commands, drivers, gaps, pit, settings
+from . import commands, drivers, gaps, pit, pitlane, settings
 from .engineer import FuelEngineer
 from .gaps import Gaps
 from .irsdk import IbtFile, LiveSdk
@@ -92,7 +92,7 @@ class Race:
         for key, params in self.fuel.update(snap):   # toujours calculé : les commandes vocales en ont besoin
             if self.fuel_on:
                 self.voice.say(key, **params)
-        for key, params in self.strategy.update(snap, self.session, self.fuel):
+        for key, params in self.strategy.update(snap, self.session, self.fuel, self.voice.lang):
             if self.strategy_on:
                 self.voice.say(key, **params)
         for key, params in self.gaps.update(snap, self.session, self.voice.lang):
@@ -101,7 +101,7 @@ class Race:
 
 
 def parse_session(info):
-    return {**pit.parse_session(info), **gaps.parse_session(info)}
+    return {**pit.parse_session(info), **gaps.parse_session(info), **pitlane.parse_session(info)}
 
 
 def stamp(race):

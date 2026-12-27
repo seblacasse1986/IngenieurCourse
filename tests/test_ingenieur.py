@@ -490,9 +490,12 @@ class FakeFuel:
 class StrategyTest(unittest.TestCase):
     """Course de 40 min, tours de 100 s, 2,5 L au tour, réservoir de 50 L."""
     def setUp(self):
+        from ingenieur.pitlane import PitLanes
         from ingenieur.strategy import Strategy
-        self.s, self.fuel = Strategy(), FakeFuel()
-        self.session = {"session_types": {0: "Race", 1: "Practice"}, "tank": 50.0, "est_lap": 100.0,
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.s, self.fuel = Strategy(PitLanes(os.path.join(self.tmp.name, "pitlanes.json"))), FakeFuel()
+        self.session = {"session_types": {0: "Race", 1: "Practice"}, "tank": 50.0, "est_lap": 100.0, "series": "596/0",
                         "compounds": {0: "Hard", 1: "Wet"}}
 
     def snap(self, lap=5, fuel=30.0, togo=20, **kw):
@@ -556,7 +559,7 @@ class StrategyTest(unittest.TestCase):
         self.s.degradation, self.s.tire_lap = 0.02, 0
         self.assertEqual(kind(), "tires_keep")
         self.assertEqual(kind(TrackTempCrew=10.0), "tires_cold")
-        self.s.degradation = 0.2                                    # 0,2 s × 14 tours × 10 tours = 28 s > 15 s
+        self.s.degradation = 0.2                                    # 0,2 s × 14 tours × 10 tours = 28 s > 20 s
         self.assertEqual(kind(), "tires_change")
         self.assertEqual(kind(TrackTempCrew=45.0), "tires_hot")
         self.assertEqual(self.s.plan(self.snap(), self.session, self.fuel)["target"], 12)    # relais égaux
@@ -577,7 +580,7 @@ class StrategyTest(unittest.TestCase):
 
     def test_race_announcements(self):
         said = self.run_race(20)
-        self.assertEqual([(l, k) for l, k, _ in said], [(16, "strat_soon"), (18, "strat_box"), (18, "tires_keep")])
+        self.assertEqual([(l, k) for l, k, _ in said], [(16, "strat_soon"), (16, "strat_fuel"), (18, "strat_box"), (18, "strat_fuel"), (18, "tires_keep")])
 
     def test_degradation_measured(self):
         self.run_race(14, deg=0.15)              # +0,15 s au tour malgré une voiture plus légère de 0,07 s
@@ -592,6 +595,101 @@ class StrategyTest(unittest.TestCase):
         for state in (3, 5, 6):
             self.assertEqual(self.run_race(20, at=lambda lap: {"SessionState": state, "TrackWetness": 5}), [])
         self.assertEqual(self.advice(fuel=2.6, SessionState=5)[0], [("strat_no_stop", {})])
+
+    # --- essence à mettre, sortie des stands ---
+    def test_liters_for_the_stop(self):
+        # tour 5, arrêt à la fin du tour 14 : 30 - 10 × 2,5 = 5 L à bord; 10 tours et demi à faire = 26,25 L → 22 L
+        self.assertEqual(self.ask("strategy")[-1], ("strat_fuel", {"l": 22}))
+        details = lambda **kw: self.s.stop_details(self.snap(**kw), self.session, self.fuel, 14, "fr", check=True)[0]
+        self.assertEqual(details(PitSvFlags=0x10, PitSvFuel=10.0), [("strat_fuel_short", {"l": 22})])
+        self.assertEqual(details(PitSvFlags=0x0F, PitSvFuel=30.0), [("strat_fuel_short", {"l": 22})])    # pneus seulement
+        self.assertEqual(details(PitSvFlags=0x10, PitSvFuel=22.0), [("strat_fuel", {"l": 22})])
+
+    def test_service_time_matches_real_stops(self):
+        """Ferrari 296 GT3 : essence puis pneus (télémétries réelles)."""
+        service = lambda flags, liters: self.s.lanes.service({"PitSvFlags": flags, "PitSvFuel": liters}, self.session, 0, False, 99)
+        self.assertAlmostEqual(service(0x3F, 43.0), 37.8, delta=1.5)      # Mugello
+        self.assertAlmostEqual(service(0x3F, 7.9), 24.6, delta=1.5)       # Spielberg
+        self.assertAlmostEqual(service(0x30, 20.0), 9.0, delta=1.5)       # Zandvoort
+        self.assertAlmostEqual(service(0x0F, 0.0), 20.0, delta=1.5)       # Nürburgring
+
+    def test_fuel_and_tires_together(self):
+        """IMSA et DTM : ensemble; l'arrêt dure le plus long des deux, et les pneus peuvent être gratuits."""
+        lanes, stop = self.s.lanes, {"PitSvFlags": 0x3F, "PitSvFuel": 40.0}
+        self.assertEqual(lanes.service(stop, self.session, 0, False, 99), 17.25 + 20)
+        self.assertEqual(self.ask("tire_advice"), [("tires_unknown", {})])
+        self.assertEqual(self.ask("service_together"), [("service_together", {})])
+        self.assertEqual(lanes.service(stop, self.session, 0, False, 99), 20)
+        self.assertEqual(lanes.tire_cost(self.session, 10.0), 20 - 5.25)
+        self.assertEqual(self.ask("tire_advice"), [("tires_unknown", {})])              # 22 L : pneus à 10 s, pas gratuits
+        self.assertEqual(self.ask("tire_advice", togo=29), [("tires_free", {})])        # 45 L : pneus à 0,75 s
+        other = {**self.session, "series": "444/0"}
+        self.assertIsNone(lanes.together(other))                                         # retenu par série
+        self.ask("service_split")
+        self.assertIs(lanes.together(self.session), False)
+
+    def test_own_stop_tells_how_the_series_works(self):
+        def stop(seconds, liters, flags=0x3F, **kw):
+            self.s.lanes.lanes.pop("séries", None)
+            for t, active, fuel in ((0, False, 5), (1, True, 5), (1 + seconds, False, 5 + liters)):
+                self.s.lanes.watch_stop({"SessionTime": t, "PitstopActive": active, "FuelLevel": fuel, "PitSvFlags": flags, **kw},
+                                        self.session)
+            return self.s.lanes.together(self.session)
+        self.assertIs(stop(37.8, 43.0), False)          # Mugello, mesuré
+        self.assertIs(stop(24.6, 7.9), None)            # trop peu d'essence pour trancher
+        self.assertIs(stop(20.3, 40.0), True)
+        self.assertIsNone(stop(17.3, 40.0, flags=0x10)) # essence seulement
+        self.assertIsNone(stop(20.3, 40.0, PitRepairLeft=8.0))
+
+    def test_total_loss_matches_zandvoort(self):
+        from ingenieur.pitlane import fuel_time, parse_session
+        s = parse_session("WeekendInfo:\n TrackName: \"zandvoort 2023 gp\"\n TrackLength: 4.2068 km\n TrackPitSpeedLimit: 60.00 kph\n")
+        drive, known = self.s.lanes.drive_loss(s, 94.3)
+        self.assertTrue(known)
+        self.assertAlmostEqual(drive + fuel_time(20.0), 30.4, delta=2.5)
+        self.assertEqual(self.s.lanes.drive_loss({"track": "inconnu"}, 94.3), (22.0, False))
+
+    def test_pit_lane_learned_from_other_cars(self):
+        from ingenieur.pitlane import PitLanes
+        s = {"track": "neuf", "track_len": 5000.0, "pit_limit": 20.0}
+        frames = [(0.989, False), (0.99, True), (0.03, True), (0.031, False), (0.5, False), (0.02, True)]   # puis remorquage
+        for pct, road in frames:
+            self.s.lanes.observe({"CarIdxOnPitRoad": [False, road], "CarIdxLapDistPct": [0.4, pct]}, s)
+        again = PitLanes(self.s.lanes.file)                               # gardé pour la prochaine fois
+        self.assertEqual(again.lanes["neuf"], {"entry": [0.99], "exit": [0.031]})
+        drive, known = again.drive_loss(s, 100.0)
+        self.assertTrue(known)
+        self.assertAlmostEqual(drive, 0.041 * 5000 / 20 + 10.7 - 4.1, places=2)
+
+    def field(self, *gaps, **kw):
+        """Moi (0) à 50 s de la ligne; les autres à gaps secondes devant (+) ou derrière (-), sur le même tour."""
+        n = len(gaps) + 1
+        return self.snap(**{"PlayerCarIdx": 0, "CarIdxLap": [5] * n, "CarIdxEstTime": [50.0] + [50.0 + g for g in gaps],
+                            "CarIdxClass": [1] * n, "CarIdxOnPitRoad": [False] * n, "LapLastLapTime": 100.0, **kw})
+
+    def test_rejoin_position_and_traffic(self):
+        r = lambda *gaps, loss=30.0, **kw: self.s.lanes.rejoin(self.field(*gaps, **kw), self.session, loss)
+        self.assertEqual(r(5, -10, -28.5, -31.0, -45), (5 - 1, (3, 1.5), (4, 1.0)))   # 5, -10 et -28,5 passent devant
+        self.assertEqual(r(-10, -45)[0], 2)
+        # une voiture à un tour (80 s derrière) ne compte pas dans la position, mais elle est dans le trafic
+        pos, ahead, behind = r(-10, 20, CarIdxLap=[5, 5, 4])
+        self.assertEqual((pos, behind), (2, (2, 50.0)))
+        self.assertEqual(r(-29, CarIdxOnPitRoad=[False, True]), (2, None, None))      # aux stands : pas en piste
+
+    def test_pit_exit_command(self):
+        self.session["drivers"] = {1: "Alice Martin", 2: "Bob Tremblay"}
+        flags = {"PitSvFlags": 0x10, "PitSvFuel": 10.0}                 # 5,25 s de service + 22 s
+        ask = lambda *gaps, **kw: self.s.answer("pit_exit", None, self.field(*gaps, **{**flags, **kw}), self.session, self.fuel, "fr")
+        self.assertEqual(ask(-10, -45), [("exit_pos_rough", {"s": 27, "p": 2}), ("exit_clear", {}), ("service_unknown", {})])
+        self.assertEqual(ask(-26, -45)[1:], [("gap_ahead", {"name": "Martin", "gap": "1,2"}), ("exit_clear_behind", {})])
+        self.assertEqual(ask(-10, -28)[1:], [("exit_clear_ahead", {}), ("gap_behind", {"name": "Tremblay", "gap": "0,8"})])
+        self.assertEqual(ask(-10, OnPitRoad=True), [("exit_in_pit", {})])
+        self.assertEqual(self.s.answer("pit_exit", None, self.snap(), self.session, self.fuel, "fr"), [("no_data", {})])
+        for lang in ("fr", "en"):
+            for k in ("exit_pos", "exit_pos_rough"):
+                text(k, lang, s=27, p=2)
+            for k in ("strat_fuel", "strat_fuel_short"):
+                text(k, lang, l=22)
 
     def test_new_session_forgets_everything(self):
         self.ask("rain_in", 20)

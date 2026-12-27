@@ -12,9 +12,12 @@ import math
 import statistics
 
 from .gaps import is_race
+from .pit import F_FUEL
+from .pitlane import PitLanes
 
 RESERVE = 0.3            # tour d'essence gardé en réserve
-TIRE_COST = 15.0         # s perdues à changer les quatre pneus (hypothèse, varie selon la voiture)
+FREE_TIRES = 4.0         # s : si les pneus ajoutent moins que ça à l'arrêt, on les change
+FUEL_MARGIN = 0.5        # tour de marge dans l'essence à ajouter
 FUEL_WEIGHT = 0.00028    # part du temps au tour gagnée par litre brûlé (~0,025 s/L sur un tour de 90 s)
 MIN_LAPS = 6             # tours propres pour estimer la dégradation
 SLOW_LAP = 1.03          # tour écarté s'il dépasse la médiane de 3 % (trafic, erreur)
@@ -43,7 +46,8 @@ def slope(points):
 
 
 class Strategy:
-    def __init__(self):
+    def __init__(self, lanes=None):
+        self.lanes = lanes or PitLanes()
         self.reset()
 
     def reset(self, num=None):
@@ -60,12 +64,14 @@ class Strategy:
         self.sky, self.sky_since, self.sky_said = None, 0.0, "dry"
 
     # --- suivi -----------------------------------------------------------------
-    def update(self, snap, session, fuel):
+    def update(self, snap, session, fuel, lang="fr"):
         """À chaque image. Renvoie les annonces automatiques [(phrase, paramètres)]."""
         num, now = snap.get("SessionNum", 0), snap.get("SessionTime", 0.0)
         if num != self.num or now < self.clock - 5:
             self.reset(num)
         self.clock = now
+        self.lanes.observe(snap, session)
+        self.lanes.watch_stop(snap, session)
         racing = is_race(snap, session) and snap.get("SessionState", RACING) == RACING
         if not racing or not snap.get("IsOnTrack", True):
             self.lap = None
@@ -84,7 +90,7 @@ class Strategy:
                 self.learn(fuel)
             self.lap, self.lap_t0, self.lap_ok = lap, now, not pit
             if not pit and lap > 0:
-                out += self.lap_events(snap, session, fuel, lap)
+                out += self.lap_events(snap, session, fuel, lap, lang)
         return out
 
     def track_tires(self, snap, lap):
@@ -142,16 +148,42 @@ class Strategy:
         end = lap + togo - 1
         last = lap - 1 + math.floor(snap.get("FuelLevel", 0.0) / avg + pct - RESERVE)
         p = {"lap": lap, "end": end, "last": max(lap, last), "lap_time": lap_time, "stops": 0,
-             "first": lap, "target": None, "rain_lap": self.rain_lap(snap, lap_time)}
+             "first": lap, "target": None, "tire_cost": self.lanes.tire_cost(session, 0), "rain_lap": self.rain_lap(snap, lap_time)}
         if last >= end or (togo == 1 and snap.get("FuelLevel", 0.0) / avg + pct >= 1):
             return p
         stint = max(1, math.floor((session.get("tank") or 999.0) / avg - RESERVE))
         p["stops"] = max(1, math.ceil((end - p["last"]) / stint))
+        p["tire_cost"] = self.lanes.tire_cost(session, self.refuel(snap, session, fuel, p, max(lap, p["last"] - 1))[0])
         p["first"] = min(p["last"], max(lap, end - p["stops"] * stint))
         change = self.tires(snap, p)[0]
         ideal = (self.tire_lap or 0) + (end - (self.tire_lap or 0)) // (p["stops"] + 1) if change else p["last"] - 1
         p["target"] = min(p["last"], max(p["first"], ideal))
         return p
+
+    @staticmethod
+    def refuel(snap, session, fuel, p, target):
+        """(litres à ajouter à la fin du tour visé, place dans le réservoir à ce moment-là)."""
+        avg = fuel.per_lap()
+        left = max(0.0, snap.get("FuelLevel", 0.0) - avg * (target + 1 - p["lap"] - snap.get("LapDistPct", 0.0)))
+        room = max(0.0, (session.get("tank") or 999.0) - left)
+        need = (p["end"] - target + FUEL_MARGIN) * avg - left
+        return max(0, min(math.ceil(need), math.floor(room))), room
+
+    def stop_details(self, snap, session, fuel, target, lang, check=False):
+        """Pour un arrêt à la fin du tour target : [litres à mettre], [où on ressort].
+        check : avertit si l'essence demandée dans iRacing ne suffit pas."""
+        p = self.plan(snap, session, fuel)
+        if p is None:
+            return [], []
+        target = max(p["lap"], p["lap"] if target is None else target)
+        liters, room = self.refuel(snap, session, fuel, p, target)
+        refuel = []
+        if liters:
+            asked = snap.get("PitSvFuel", 0.0) if snap.get("PitSvFlags", 0) & F_FUEL else 0.0
+            short = check and "PitSvFlags" in snap and asked < liters - 1
+            refuel = [("strat_fuel_short" if short else "strat_fuel", {"l": liters})]
+        service = self.lanes.service(snap, session, liters, self.tires(snap, p)[0], room)
+        return refuel, self.lanes.phrases(snap, session, p["lap_time"], service, lang)
 
     def rain_lap(self, snap, lap_time):
         if self.rain_at is None:
@@ -167,9 +199,11 @@ class Strategy:
         if self.wear_rate and self.wear is not None:
             if self.wear - self.wear_rate * (p["end"] - self.wear_lap) < MIN_WEAR:
                 return True, "tires_worn"
+        if p["stops"] and after > 2 and p["tire_cost"] < FREE_TIRES:
+            return True, "tires_free"
         if self.degradation is None:
             return (False, "tires_short") if after <= 5 else (None, "tires_unknown")
-        cost = TIRE_COST * (0.75 if temp >= HOT else 1.25 if temp <= COLD else 1.0)
+        cost = p["tire_cost"] * (0.75 if temp >= HOT else 1.25 if temp <= COLD else 1.0)
         if self.degradation * (stop - (self.tire_lap or 0)) * after > cost:
             return True, "tires_hot" if temp >= HOT else "tires_change"
         return False, "tires_cold" if temp <= COLD else "tires_keep"
@@ -249,7 +283,7 @@ class Strategy:
         self.said.add(key)
         return new
 
-    def lap_events(self, snap, session, fuel, lap):
+    def lap_events(self, snap, session, fuel, lap, lang="fr"):
         out = []
         temp = snap.get("TrackTempCrew")
         if temp is not None:
@@ -265,9 +299,11 @@ class Strategy:
         if lap >= target:
             if self.once("box"):
                 keep = [p for p in phrases if p[0].startswith("tires_") and p[0] != "tires_unknown"]
-                out += [("strat_box", {})] + keep
+                refuel, rejoin = self.stop_details(snap, session, fuel, lap, lang, check=True)
+                out += [("strat_box", {})] + refuel + keep + rejoin
         elif target - lap == 2 and self.once("soon"):
-            out.append(("strat_soon", {"t": target}))
+            refuel, rejoin = self.stop_details(snap, session, fuel, target, lang, check=True)
+            out += [("strat_soon", {"t": target})] + refuel + rejoin
         return out
 
     # --- commandes vocales -------------------------------------------------------
@@ -276,6 +312,9 @@ class Strategy:
             return [("no_data", {})]
         if key == "weather":
             return self.weather(snap, session, lang)
+        if key in ("service_together", "service_split"):
+            self.lanes.set_together(session, key == "service_together")
+            return [(key, {})]
         if key == "rain_cancel":
             self.rain_at = None
             return [("rain_cancelled", {})]
@@ -289,7 +328,18 @@ class Strategy:
         if not is_race(snap, session):
             return [("strat_not_race", {})]
         if key == "strategy":
-            return self.advice(snap, session, fuel)[0]
+            phrases, target = self.advice(snap, session, fuel)
+            return phrases + (self.stop_details(snap, session, fuel, target, lang)[0] if target else [])
+        if key == "pit_exit":
+            if snap.get("OnPitRoad", False):
+                return [("exit_in_pit", {})]
+            if not fuel.per_lap():
+                return [("pit_no_avg", {})]
+            # « si je m'arrêtais maintenant » : à la fin de ce tour
+            out = self.stop_details(snap, session, fuel, None, lang)[1]
+            if out and self.lanes.together(session) is None and self.once("service"):
+                out.append(("service_unknown", {}))
+            return out or [("no_data", {})]
         p = self.plan(snap, session, fuel)         # conseil pneus
         if p is None:
             return [("tires_unknown", {})]
