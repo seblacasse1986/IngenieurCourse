@@ -35,6 +35,9 @@ COMMANDS = {
     "weather": {"fr": ["météo", "la météo", "est-ce qu'il pleut"], "en": ["weather", "is it raining"]},
     "rain_in": {"fr": ["pluie dans {m} minutes"], "en": ["rain in {m} minutes"]},
     "rain_cancel": {"fr": ["annule la pluie"], "en": ["cancel the rain"]},
+    "sof": {"fr": ["force du peloton", "niveau du peloton"], "en": ["strength of field", "field strength"]},
+    "incidents": {"fr": ["mes incidents", "combien d'incidents", "combien de sorties de piste"],
+                  "en": ["my incidents", "how many incidents", "incident count"]},
     # --- rythme et pilotage (coach.py) ---
     "pace": {"fr": ["mon rythme", "comment est mon rythme"], "en": ["my pace", "how is my pace"]},
     "coach": {"fr": ["où je perds du temps", "où je peux m'améliorer", "conseil de pilotage"],

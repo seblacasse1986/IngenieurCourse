@@ -13,6 +13,8 @@ DEFAULTS = {
     "strategy": True,       # annonces de stratégie (arrêt, pluie, température de piste)
     "pace": True,           # annonces de rythme (temps qui s'améliorent ou se dégradent)
     "coach": True,          # conseils de pilotage automatiques (sur demande, ils marchent toujours)
+    "incidents": True,      # sorties de piste, contacts et total de x
+    "sof": True,            # force du peloton avant le départ
     "volume": 100,          # 0-100
     "rate": 2,              # vitesse de la voix, -10 à 10
 }

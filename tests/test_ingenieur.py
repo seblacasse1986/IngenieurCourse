@@ -876,6 +876,99 @@ class CoachTest(unittest.TestCase):
                     text(k, lang, n=1, v=90, d="x", m=10, k=5)
 
 
+class FieldStrengthTest(unittest.TestCase):
+    def setUp(self):
+        from ingenieur import sof
+        self.m = sof
+        self.session = {"cars": {i: {} for i in range(4)}, "classes": {0: 1, 1: 1, 2: 2, 3: 2, 4: 9}, "me": 0,
+                        "profiles": {0: {"irating": 1500}, 1: {"irating": 2500}, 2: {"irating": 5000}, 3: {"irating": 0}},
+                        "session_types": {0: "Practice", 2: "Race"}}
+
+    def test_formula(self):
+        self.assertAlmostEqual(self.m.strength([2000] * 5), 2000)
+        self.assertAlmostEqual(self.m.strength([1500, 2500]), 1946.6, delta=0.5)      # sous la moyenne de 2000
+
+    def test_my_class_only(self):
+        self.assertEqual(self.m.field(self.session), [("sof_class", {"s": 1946, "n": 2})])
+        self.session["classes"] = {i: 1 for i in range(4)}
+        self.assertEqual(self.m.field(self.session)[0][0], "sof")
+        self.assertEqual(self.m.field(self.session)[0][1]["n"], 3)                    # sans iRating : pas compté
+        self.assertEqual(self.m.field({}), [("sof_unknown", {})])
+
+    def test_said_once_before_the_start(self):
+        f = self.m.FieldStrength()
+        seen = [bool(f.update({"SessionNum": n, "SessionState": s, "Lap": lap}, self.session))
+                for n, s, lap in ((0, 4, 1), (2, 1, 0), (2, 2, 0), (2, 3, 0), (2, 3, 1), (2, 4, 1))]
+        self.assertEqual(seen, [False, False, False, True, False, False])
+        late = self.m.FieldStrength()                                                 # app lancée en pleine course
+        self.assertEqual(late.update({"SessionNum": 2, "SessionState": 4, "Lap": 9}, self.session), [])
+
+    def test_parse(self):
+        info = "\nDriverInfo:\n DriverCarIdx: 1\n Drivers:\n - CarIdx: 0\n   CarClassID: 7\n - CarIdx: 1\n   CarClassID: 8\n"
+        self.assertEqual(self.m.parse_session(info), {"classes": {0: 7, 1: 8}, "me": 1})
+
+
+class IncidentsTest(unittest.TestCase):
+    def setUp(self):
+        from ingenieur import incidents
+        self.m, self.i, self.t = incidents, incidents.Incidents(), 0.0
+        self.session = {"inc_limit": 17}
+        self.go(0)
+
+    def go(self, count, flag=0, seconds=3.0, **kw):
+        """La cause pendant une image, puis le compte pendant seconds."""
+        out = []
+        for k in range(round(seconds * 10)):
+            snap = {"SessionNum": 0, "SessionTime": self.t, "PlayerCarMyIncidentCount": count if k else self.i.count or 0,
+                    "PlayerIncidents": 0 if k else flag, "PlayerTrackSurface": 3, **kw}
+            out += self.i.update(snap, self.session)
+            self.t += 0.1
+        self.snap = snap
+        return out
+
+    def test_off_track_and_total(self):
+        self.assertEqual(self.go(1, 0x2), [("inc_off", {"d": 1, "t": "1 x sur 17"})])
+        self.assertEqual(self.go(2, 0x202), [("inc_off", {"d": 1, "t": "2 x sur 17"})])
+        self.assertEqual(self.go(6, 0x408), [("inc_car", {"d": 4, "t": "6 x sur 17"})])
+        self.assertEqual(self.go(8, 0x1)[0][0], "inc_spin")
+        self.assertEqual(self.go(9, 0x5)[0][0], "inc_wall")
+        self.assertEqual(self.i.answer(self.snap, self.session, "en"), [("inc_total", {"t": "9 x out of 17"}), ("inc_offs", {"n": 2})])
+
+    def test_incident_growing_is_said_once(self):
+        """Sortie de piste (1x) qui finit en contact (4x en tout)."""
+        said = self.go(1, 0x2, seconds=0.8) + self.go(4, 0x8)
+        self.assertEqual(said, [("inc_car", {"d": 4, "t": "4 x sur 17"})])
+
+    def test_cause_missed(self):
+        self.assertEqual(self.go(1, PlayerTrackSurface=0)[0][0], "inc_off")
+        self.assertEqual(self.go(2)[0][0], "inc_other")
+        self.assertEqual(self.go(2, 0x107), [])                  # contact sans point : rien
+
+    def test_limits(self):
+        self.assertEqual(self.go(13, 0x8)[1:], [("inc_near_limit", {"n": 4})])
+        self.session = {"inc_limit": None, "inc_warn": 15, "inc_warn_next": 5}
+        self.assertEqual(self.go(14, 0x2), [("inc_off", {"d": 1, "t": "14 x"}), ("inc_near_penalty", {"n": 1})])
+        self.assertEqual(self.go(16, 0x1)[1:], [("inc_near_penalty", {"n": 4})])
+        self.session = {"inc_limit": 25, "team": True}
+        self.assertEqual(self.go(17, 0x2, PlayerCarTeamIncidentCount=20)[0][1]["t"], "20 x sur 25")
+
+    def test_quiet_when_started_mid_race_or_new_session(self):
+        self.assertEqual(self.go(0, SessionNum=1), [])
+        self.assertEqual(self.i.answer(self.snap, self.session, "fr"), [("inc_none", {})])
+        late = self.m.Incidents()
+        self.assertEqual(late.update({"SessionTime": 5.0, "PlayerCarMyIncidentCount": 7}, self.session), [])
+        self.assertEqual(late.answer(None, self.session, "fr"), [("no_data", {})])
+
+    def test_parse_and_speak(self):
+        info = "WeekendInfo:\n TeamRacing: 0\n WeekendOptions:\n  IncidentLimit: 17\n  IncidentWarningInitialLimit: unlimited\n"
+        self.assertEqual(self.m.parse_session(info), {"inc_limit": 17, "inc_warn": None, "inc_warn_next": None, "team": False})
+        self.assertIsNone(self.m.parse_session("\n  IncidentLimit: unlimited\n")["inc_limit"])
+        for lang in ("fr", "en"):
+            for k in PHRASES:
+                if k.startswith("inc_"):
+                    text(k, lang, d=1, t="1 x", n=2)
+
+
 class DriversTest(unittest.TestCase):
     CARS = {0: {"name": "Alice Martin", "number": "12"}, 1: {"name": "Moi Pilote", "number": "7"},
             2: {"name": "Bob Tremblay2", "number": "07"}, 3: {"name": "Zoé Tremblay", "number": "123"}}

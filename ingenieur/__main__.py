@@ -8,7 +8,7 @@ import argparse
 import sys
 import time
 
-from . import coach, commands, drivers, gaps, pit, pitlane, settings
+from . import coach, commands, drivers, gaps, incidents, pit, pitlane, settings, sof
 from .engineer import FuelEngineer
 from .gaps import Gaps
 from .irsdk import IbtFile, LiveSdk
@@ -20,11 +20,13 @@ from .voice import Voice
 class Race:
     """Relie la télémétrie aux rôles (spotter, ingénieur) et à la voix."""
 
-    def __init__(self, voice, spotter=True, fuel=True, gaps=True, strategy=True, pace=True, advice=True):
+    def __init__(self, voice, spotter=True, fuel=True, gaps=True, strategy=True, pace=True, advice=True, incidents_on=True, sof_on=True):
         self.voice = voice
         self.spotter_on, self.fuel_on, self.gaps_on = spotter, fuel, gaps   # annonces automatiques (réglages)
         self.strategy_on, self.strategy = strategy, Strategy()
         self.pace_on, self.advice_on, self.coach = pace, advice, coach.Coach()
+        self.incidents_on, self.incidents = incidents_on, incidents.Incidents()
+        self.sof_on, self.sof = sof_on, sof.FieldStrength()
         self.gaps = Gaps()
         self.spotter = Spotter()
         self.fuel = FuelEngineer()
@@ -77,6 +79,12 @@ class Race:
             for reply, params in self.strategy.answer(key, value, self.last, self.session, self.fuel, self.voice.lang):
                 self.voice.say(reply, **params)
             return
+        elif key == "sof":
+            reply, params = sof.field(self.session)[0]
+        elif key == "incidents":
+            for reply, params in self.incidents.answer(self.last, self.session, self.voice.lang):
+                self.voice.say(reply, **params)
+            return
         elif key in ("advice_on", "advice_off"):
             self.advice_on = key == "advice_on"
             try:
@@ -101,6 +109,12 @@ class Race:
                                        snap.get("Speed", 0.0), snap.get("OnPitRoad", False)):
             if self.spotter_on:
                 self.voice.say_now(key)
+        for key, params in self.sof.update(snap, self.session):
+            if self.sof_on:
+                self.voice.say(key, **params)
+        for key, params in self.incidents.update(snap, self.session, self.voice.lang):
+            if self.incidents_on:
+                self.voice.say(key, **params)
         for key, params in self.fuel.update(snap):   # toujours calculé : les commandes vocales en ont besoin
             if self.fuel_on:
                 self.voice.say(key, **params)
@@ -117,7 +131,8 @@ class Race:
 
 def parse_session(info):
     return {**pit.parse_session(info), **gaps.parse_session(info), **pitlane.parse_session(info),
-            **coach.parse_session(info)}
+            **coach.parse_session(info), **incidents.parse_session(info),
+            **sof.parse_session(info)}
 
 
 def stamp(race):
@@ -186,7 +201,7 @@ def main(argv=None):
     p.add_argument("--no-ptt", action="store_true", help="sans commandes vocales")
     a = p.parse_args(argv)
     race = Race(None, spotter=cfg["spotter"], fuel=cfg["fuel"], gaps=cfg["gaps"], strategy=cfg["strategy"], pace=cfg["pace"],
-                advice=cfg["coach"])
+                advice=cfg["coach"], incidents_on=cfg["incidents"], sof_on=cfg["sof"])
     voice = Voice(a.lang, mute=a.mute, log=stamp(race), rate=cfg["rate"], volume=cfg["volume"])
     race.voice = voice
     if not a.mute:

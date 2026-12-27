@@ -44,6 +44,8 @@ class SettingsWindow:
         self.strategy = tk.BooleanVar(value=cfg["strategy"])
         self.pace = tk.BooleanVar(value=cfg["pace"])
         self.coach = tk.BooleanVar(value=cfg["coach"])
+        self.incidents = tk.BooleanVar(value=cfg["incidents"])
+        self.sof = tk.BooleanVar(value=cfg["sof"])
         self.volume = tk.IntVar(value=cfg["volume"])
         self.rate = tk.IntVar(value=cfg["rate"])
         self.status = tk.StringVar()
@@ -80,8 +82,12 @@ class SettingsWindow:
             row=r + 4, column=0, columnspan=3, sticky="w", pady=(4, 0))
         ttk.Checkbutton(f, text="Conseils de pilotage (où tu perds du temps)", variable=self.coach).grid(
             row=r + 5, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(f, text="Incidents (sorties de piste, total de x)", variable=self.incidents).grid(
+            row=r + 6, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(f, text="Force du peloton (SOF) avant le départ", variable=self.sof).grid(
+            row=r + 7, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
-        r = self.section(f, r + 6, "VOIX")
+        r = self.section(f, r + 8, "VOIX")
         r = self.slider(f, r, "Volume", self.volume, 0, 100)
         r = self.slider(f, r, "Vitesse", self.rate, -10, 10)
 
@@ -108,7 +114,8 @@ class SettingsWindow:
         return {"lang": self.lang.get(), "ptt": self.ptt.get(), "voice_commands": self.voice_commands.get(),
                 "spotter": self.spotter.get(), "fuel": self.fuel.get(), "gaps": self.gaps.get(),
                 "strategy": self.strategy.get(), "pace": self.pace.get(),
-                "coach": self.coach.get(),
+                "coach": self.coach.get(), "incidents": self.incidents.get(),
+                "sof": self.sof.get(),
                 "volume": int(self.volume.get()), "rate": int(self.rate.get())}
 
     def capture_key(self):
