@@ -24,6 +24,13 @@ COMMANDS = {
                   "en": ["laps remaining", "how many laps", "time remaining"]},
     "radio": {"fr": ["radio", "test radio", "tu m'entends"],
               "en": ["radio check", "can you hear me"]},
+    # --- stratégie (strategy.py) ---
+    "strategy": {"fr": ["stratégie", "quand je m'arrête", "quel tour pour l'arrêt"],
+                 "en": ["strategy", "when do i pit", "when should i box"]},
+    "tire_advice": {"fr": ["conseil pneus", "état des pneus"], "en": ["tire advice", "tire status"]},
+    "weather": {"fr": ["météo", "la météo", "est-ce qu'il pleut"], "en": ["weather", "is it raining"]},
+    "rain_in": {"fr": ["pluie dans {m} minutes"], "en": ["rain in {m} minutes"]},
+    "rain_cancel": {"fr": ["annule la pluie"], "en": ["cancel the rain"]},
     # --- stand (pit.py) ---
     "tires_all": {"fr": ["quatre pneus", "change les pneus", "change les quatre pneus"],
                   "en": ["four tires", "change all tires", "all four tires"]},
@@ -48,7 +55,8 @@ COMMANDS = {
 }
 PIT_COMMANDS = {k for k in COMMANDS if k.startswith(("tires_", "pressure_", "fuel_", "wet_", "dry_"))
                 or k in ("repair", "no_repair", "windshield", "clear_stop", "pit_status")}
-# nombres dits dans les commandes ({n} : psi, {l} : litres, par 5) — mots connus des modèles Vosk
+STRATEGY_COMMANDS = {"strategy", "tire_advice", "weather", "rain_in", "rain_cancel"}
+# nombres dits dans les commandes ({n} : psi, {l} : litres, {m} : minutes) — mots connus des modèles Vosk
 NUMBERS = {
     "fr": {1: "un", 2: "deux", 3: "trois", 4: "quatre", 5: "cinq", 10: "dix", 15: "quinze", 20: "vingt",
            25: "vingt-cinq", 30: "trente", 35: "trente-cinq", 40: "quarante", 45: "quarante-cinq", 50: "cinquante",
@@ -59,7 +67,8 @@ NUMBERS = {
            55: "fifty five", 60: "sixty", 65: "sixty five", 70: "seventy", 75: "seventy five", 80: "eighty",
            85: "eighty five", 90: "ninety"},
 }
-SLOTS = {"{n}": range(1, 6), "{l}": range(5, 95, 5)}   # psi 1 à 5; litres 5 à 90
+SLOTS = {"{n}": range(1, 6), "{l}": range(5, 95, 5),   # psi 1 à 5; litres 5 à 90
+         "{m}": (2, 3, 4, *range(5, 65, 5))}                 # minutes 2 à 60
 NO_LAPS = 32767        # SessionLapsRemainEx quand la course est au temps
 
 
@@ -81,9 +90,16 @@ def phrases(lang):
     return list(phrasebook(lang))
 
 
+def sound(phrase):
+    """« quatre vingt-huit » et « quatre-vingt-huit » se disent pareil : le reconnaisseur rend l'un ou l'autre."""
+    words = phrase.replace("-", " ").split()
+    return " ".join({"vingts": "vingt", "cents": "cent"}.get(w, w) for w in words)
+
+
 def match(heard, lang):
     """Texte reconnu → (clé de commande, nombre ou None), ou (None, None)."""
-    return phrasebook(lang).get(" ".join(heard.lower().split()), (None, None))
+    said = sound(heard.lower())
+    return next((hit for phrase, hit in phrasebook(lang).items() if sound(phrase) == said), (None, None))
 
 
 def lap_time(seconds, lang):

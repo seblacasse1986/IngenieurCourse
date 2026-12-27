@@ -13,15 +13,17 @@ from .engineer import FuelEngineer
 from .gaps import Gaps
 from .irsdk import IbtFile, LiveSdk
 from .spotter import Spotter
+from .strategy import Strategy
 from .voice import Voice
 
 
 class Race:
     """Relie la télémétrie aux rôles (spotter, ingénieur) et à la voix."""
 
-    def __init__(self, voice, spotter=True, fuel=True, gaps=True):
+    def __init__(self, voice, spotter=True, fuel=True, gaps=True, strategy=True):
         self.voice = voice
         self.spotter_on, self.fuel_on, self.gaps_on = spotter, fuel, gaps   # annonces automatiques (réglages)
+        self.strategy_on, self.strategy = strategy, Strategy()
         self.gaps = Gaps()
         self.spotter = Spotter()
         self.fuel = FuelEngineer()
@@ -61,13 +63,17 @@ class Race:
         key, value, found = self.understand(text, lang, second)
         self.voice.log(f"[toi] {text or '…'}")
         if found is not None:
-            for reply, params in drivers.answer(found, self.last, self.session):
+            for reply, params in drivers.answer(found, self.last, self.session, self.voice.lang):
                 self.voice.say(reply, **params)
             return
         if key is None:
             reply, params = "not_understood", {}
         elif key in ("gap_ahead", "gap_behind", "gaps", "driver_ahead", "driver_behind"):
             for reply, params in self.gaps.answer(key, self.last, self.session, self.voice.lang):
+                self.voice.say(reply, **params)
+            return
+        elif key in commands.STRATEGY_COMMANDS:
+            for reply, params in self.strategy.answer(key, value, self.last, self.session, self.fuel, self.voice.lang):
                 self.voice.say(reply, **params)
             return
         elif key in commands.PIT_COMMANDS:
@@ -85,6 +91,9 @@ class Race:
                 self.voice.say_now(key)
         for key, params in self.fuel.update(snap):   # toujours calculé : les commandes vocales en ont besoin
             if self.fuel_on:
+                self.voice.say(key, **params)
+        for key, params in self.strategy.update(snap, self.session, self.fuel):
+            if self.strategy_on:
                 self.voice.say(key, **params)
         for key, params in self.gaps.update(snap, self.session, self.voice.lang):
             if self.gaps_on:
@@ -160,7 +169,7 @@ def main(argv=None):
     p.add_argument("--ptt", default=cfg["ptt"], metavar="TOUCHE", help=f"touche du push-to-talk (réglée : {cfg['ptt']})")
     p.add_argument("--no-ptt", action="store_true", help="sans commandes vocales")
     a = p.parse_args(argv)
-    race = Race(None, spotter=cfg["spotter"], fuel=cfg["fuel"], gaps=cfg["gaps"])
+    race = Race(None, spotter=cfg["spotter"], fuel=cfg["fuel"], gaps=cfg["gaps"], strategy=cfg["strategy"])
     voice = Voice(a.lang, mute=a.mute, log=stamp(race), rate=cfg["rate"], volume=cfg["volume"])
     race.voice = voice
     if not a.mute:

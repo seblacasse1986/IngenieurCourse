@@ -93,6 +93,19 @@ class FuelTest(unittest.TestCase):
         self.assertEqual([round(u, 1) for u in e.usage], [3.0, 3.0, 2.9])   # 0 L (3 tours) et 0,1 L écartés
         self.assertEqual(int(e.laps_left(28.0)), 9)
 
+    def test_grid_is_not_a_lap(self):
+        """Vu à Zandvoort (2026-10-04) : tour 0 → 1 sur la grille (0,2 L), pris pour la moyenne de toute la course."""
+        e, _ = self.run_all(laps([52.0, 51.8, 49.2, 46.6, 44.0], start_lap=0))
+        self.assertEqual([round(u, 1) for u in e.usage], [2.6, 2.6, 2.6])
+
+    def test_silent_after_the_finish(self):
+        _, said = self.run_all([{**fr, "SessionState": 5} for fr in laps([9.0, 6.0, 3.0, 1.0])])
+        self.assertEqual(said, [])
+
+    def test_wrong_average_is_replaced(self):
+        e, _ = self.run_all(laps([52.0, 51.0, 48.4, 45.8]))                  # un tour à 1 L, puis 2,6 L deux fois
+        self.assertEqual([round(u, 1) for u in e.usage], [2.6, 2.6])
+
     def test_announce_every_five_laps_counts_all_laps(self):
         fuels = [100.0 - 2 * i for i in range(12)]
         _, said = self.run_all(laps(fuels))
@@ -466,6 +479,143 @@ class GapsTest(unittest.TestCase):
         self.assertEqual(match("driver behind", "en"), ("driver_behind", None))
 
 
+class FakeFuel:
+    def __init__(self, avg=2.5):
+        self.avg = avg
+
+    def per_lap(self):
+        return self.avg
+
+
+class StrategyTest(unittest.TestCase):
+    """Course de 40 min, tours de 100 s, 2,5 L au tour, réservoir de 50 L."""
+    def setUp(self):
+        from ingenieur.strategy import Strategy
+        self.s, self.fuel = Strategy(), FakeFuel()
+        self.session = {"session_types": {0: "Race", 1: "Practice"}, "tank": 50.0, "est_lap": 100.0,
+                        "compounds": {0: "Hard", 1: "Wet"}}
+
+    def snap(self, lap=5, fuel=30.0, togo=20, **kw):
+        return {"SessionNum": 0, "SessionTime": lap * 100.0, "Lap": lap, "LapDistPct": 0.0, "FuelLevel": fuel,
+                "SessionLapsRemainEx": togo, "TrackTempCrew": 25.0, "AirTemp": 20.0, "TrackWetness": 1,
+                "Precipitation": 0.0, "PlayerTireCompound": 0, **kw}
+
+    def advice(self, **kw):
+        return self.s.advice(self.snap(**kw), self.session, self.fuel)
+
+    def ask(self, key, value=None, lang="fr", **kw):
+        return self.s.answer(key, value, self.snap(**kw), self.session, self.fuel, lang)
+
+    def test_fuel_window(self):
+        # tours 5 à 24; 30 L = 12 tours, 11 avec la réserve → au plus tard le tour 15; plein = 19 tours → dès le tour 5
+        p = self.s.plan(self.snap(), self.session, self.fuel)
+        self.assertEqual((p["end"], p["first"], p["last"], p["stops"], p["target"]), (24, 5, 15, 1, 14))
+        self.assertEqual(self.advice(fuel=60.0)[0], [("strat_no_stop", {})])
+        self.assertEqual(self.advice(fuel=2.6)[0][0], ("strat_now", {}))
+        self.assertEqual(self.s.plan(self.snap(togo=45), self.session, self.fuel)["stops"], 2)
+        self.fuel.avg = None
+        self.assertEqual(self.advice()[0], [("pit_no_avg", {})])
+
+    def test_window_does_not_depend_on_place_on_track(self):
+        for pct in (0.0, 0.3, 0.6, 0.9):
+            p = self.s.plan(self.snap(fuel=30.0 - 2.5 * pct, LapDistPct=pct), self.session, self.fuel)
+            self.assertEqual((p["last"], p["end"]), (15, 24), pct)
+
+    def test_timed_race(self):
+        """Zandvoort, 2026-10-04 : 87 s à la ligne au tour 25, arrivée au tour 26."""
+        t = {"SessionLapsRemainEx": 32767}
+        self.assertEqual(self.s.to_go({**t, "SessionTimeRemain": 87.0}, 94.0), 2)
+        self.assertEqual(self.s.to_go({**t, "SessionTimeRemain": 1718.0}, 94.0), 20)       # tour 8 : 26 - 8 + 1 = 19, +1 de marge
+        self.assertEqual(self.s.to_go({**t, "SessionTimeRemain": 40.0, "LapDistPct": 0.5}, 94.0), 2)
+        self.assertEqual(self.s.to_go({**t, "SessionTimeRemain": 0.0, "SessionFlags": 2}, 94.0), 1)
+
+    def test_rain_synchronised_with_the_stop(self):
+        self.assertEqual(self.ask("rain_in", 15), [("rain_noted", {"m": 15}), ("strat_rain_sync", {"r": 14, "t": 15})])
+        self.assertEqual(self.ask("rain_in", 5)[1], ("strat_rain_sync", {"r": 8, "t": 9}))
+        self.assertEqual(self.ask("rain_in", 20)[1], ("strat_rain_late", {"r": 17, "b": 15}))
+        self.assertEqual(self.ask("rain_in", 60)[1], ("strat_rain_after", {}))
+        self.assertEqual(self.ask("rain_in", 10, fuel=60.0)[1], ("strat_rain_no_fuel", {"r": 11}))
+        self.assertEqual(self.ask("rain_in", 2, togo=28)[1], ("strat_rain_early", {"r": 6}))
+        self.assertEqual(self.ask("rain_cancel"), [("rain_cancelled", {})])
+        self.assertEqual(self.ask("strategy")[0][0], "strat_stop")
+
+    def test_wet_and_drying_track(self):
+        self.assertEqual(self.advice(TrackWetness=5), ([("strat_wet_box", {})], 5))
+        self.assertEqual(self.advice(TrackWetness=5, togo=2), ([("rain_stay_out", {})], None))
+        self.assertEqual(self.advice(Precipitation=0.1)[0], [("strat_rain_hold", {"b": 15})])
+        wets = {"PlayerTireCompound": 1}
+        self.assertEqual(self.advice(TrackWetness=2, **wets)[0], [("strat_dry_box", {})])
+        self.assertEqual(self.ask("tire_advice", TrackWetness=5, **wets), [("tires_stay_wet", {})])
+        self.session["compounds"] = {0: "Hard"}                    # voiture sans pneus pluie
+        self.assertEqual(self.advice(TrackWetness=5)[0][0][0], "strat_stop")
+
+    def test_tires(self):
+        kind = lambda **kw: self.ask("tire_advice", **kw)[0][0]
+        self.assertEqual(kind(), "tires_unknown")
+        self.assertEqual(kind(togo=13), "tires_short")
+        self.s.degradation, self.s.tire_lap = 0.02, 0
+        self.assertEqual(kind(), "tires_keep")
+        self.assertEqual(kind(TrackTempCrew=10.0), "tires_cold")
+        self.s.degradation = 0.2                                    # 0,2 s × 14 tours × 10 tours = 28 s > 15 s
+        self.assertEqual(kind(), "tires_change")
+        self.assertEqual(kind(TrackTempCrew=45.0), "tires_hot")
+        self.assertEqual(self.s.plan(self.snap(), self.session, self.fuel)["target"], 12)    # relais égaux
+        self.s.wear, self.s.wear_lap, self.s.wear_rate = 0.8, 4, 0.02
+        self.assertEqual(kind(), "tires_worn")
+
+    def run_race(self, laps, **changes):
+        """Une image toutes les 2 s; changes(lap) → variables."""
+        said, t = [], 0.0
+        for lap in range(1, laps + 1):
+            for k in range(50):
+                kw = changes.get("at", lambda lap: {})(lap)
+                fr = self.snap(lap, 50.0 - 2.5 * (lap - 1 + k / 50), 25 - lap, LapDistPct=k / 50, **kw)
+                fr["SessionTime"] = t
+                t += 2.0 * (1 + changes.get("deg", 0) * lap / 100)
+                said += [(lap, *e) for e in self.s.update(fr, self.session, self.fuel)]
+        return said
+
+    def test_race_announcements(self):
+        said = self.run_race(20)
+        self.assertEqual([(l, k) for l, k, _ in said], [(16, "strat_soon"), (18, "strat_box"), (18, "tires_keep")])
+
+    def test_degradation_measured(self):
+        self.run_race(14, deg=0.15)              # +0,15 s au tour malgré une voiture plus légère de 0,07 s
+        self.assertAlmostEqual(self.s.degradation, 0.22, places=2)
+
+    def test_weather_announced_once(self):
+        said = self.run_race(12, at=lambda lap: {"Precipitation": 0.2 if lap >= 6 else 0.0,
+                                                 "TrackWetness": 5 if lap >= 9 else 1, "TrackTempCrew": 32 if lap < 4 else 24})
+        self.assertEqual([(l, k) for l, k, _ in said], [(4, "track_colder"), (6, "strat_rain_hold"), (9, "strat_wet_box")])
+
+    def test_silent_before_the_start_and_after_the_finish(self):
+        for state in (3, 5, 6):
+            self.assertEqual(self.run_race(20, at=lambda lap: {"SessionState": state, "TrackWetness": 5}), [])
+        self.assertEqual(self.advice(fuel=2.6, SessionState=5)[0], [("strat_no_stop", {})])
+
+    def test_new_session_forgets_everything(self):
+        self.ask("rain_in", 20)
+        self.s.update(self.snap(SessionNum=1), self.session, self.fuel)
+        self.assertIsNone(self.s.rain_at)
+        self.assertEqual(self.ask("strategy", SessionNum=1), [("strat_not_race", {})])
+
+    def test_weather_answer_and_phrases(self):
+        self.assertEqual(self.ask("weather"), [("weather_now", {"track": "sèche", "c": 25, "a": 20, "rain": "pas de pluie"})])
+        self.assertEqual(self.s.answer("weather", None, None, self.session, self.fuel, "fr"), [("no_data", {})])
+        for lang in ("fr", "en"):
+            for wet in range(8):
+                for m in (2, 5, 15, 20, 60):
+                    for key, params in self.ask("rain_in", m, lang) + self.ask("weather", None, lang, TrackWetness=wet):
+                        text(key, lang, **params)
+
+    def test_commands_match(self):
+        from ingenieur.commands import match
+        self.assertEqual(match("pluie dans vingt minutes", "fr"), ("rain_in", 20))
+        self.assertEqual(match("rain in five minutes", "en"), ("rain_in", 5))
+        self.assertEqual(match("quand je m'arrête", "fr"), ("strategy", None))
+        self.assertEqual(match("ajoute quatre vingt-cinq litres", "fr"), ("fuel_add", 85))
+
+
 class DriversTest(unittest.TestCase):
     CARS = {0: {"name": "Alice Martin", "number": "12"}, 1: {"name": "Moi Pilote", "number": "7"},
             2: {"name": "Bob Tremblay2", "number": "07"}, 3: {"name": "Zoé Tremblay", "number": "123"}}
@@ -523,6 +673,18 @@ class DriversTest(unittest.TestCase):
         self.assertEqual(self.d.answer([0], None, self.session), [("no_data", {})])
         self.snap["CarIdxClass"] = [5, 5, 6, 6]
         self.assertEqual(self.d.answer([2], self.snap, self.session)[0][0], "driver_pos_class")
+
+    def test_gap_with_the_driver(self):
+        from ingenieur.gaps import parse_session
+        s = parse_session(YAML)
+        self.assertEqual(self.d.answer([0], race_snap(5, 12.3, 4.0), s)[1], ("driver_gap_ahead", {"gap": "12,3"}))
+        self.assertEqual(self.d.answer([2], race_snap(5, 12.3, 4.0), s, "en")[1], ("driver_gap_behind", {"gap": "4"}))
+        self.assertEqual(len(self.d.answer([1], race_snap(5, 12.3, 4.0), s)), 1)               # moi-même
+        self.assertEqual(len(self.d.answer([0], race_snap(5, 12.3, 4.0, session_num=0), s)), 1)   # essais
+        lapped = race_snap(5, 12.3, 4.0)
+        lapped["CarIdxLap"] = [6, 5, 2]
+        self.assertEqual(self.d.answer([0], lapped, s)[1], ("driver_lap_ahead", {}))
+        self.assertEqual(self.d.answer([2], lapped, s)[1], ("driver_laps_behind", {"n": 3}))
 
     def test_same_sound_is_understood(self):
         book = self.d.phrasebook({4: {"name": "X", "number": "588"}, 5: {"name": "Y", "number": "80"}}, "fr")

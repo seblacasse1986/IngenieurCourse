@@ -7,7 +7,9 @@ vocabulaire : un nom inconnu est écrit autrement (accents, découpage en deux m
 import re
 import unicodedata
 
-from .gaps import short_name
+from .commands import sound
+from .gaps import is_race, lap_ref, relative, short_name
+from .pit import num
 
 BY_NAME = {"fr": ["position de {}", "où est {}"], "en": ["position of {}", "where is {}"]}
 BY_NUMBER = {"fr": ["position du {}", "position du numéro {}", "où est le {}", "où est le numéro {}"],
@@ -104,12 +106,6 @@ def phrasebook(cars, lang, knows=lambda word: True):
     return book
 
 
-def sound(phrase):
-    """« quatre vingt-huit » et « quatre-vingt-huit » se disent pareil : le reconnaisseur rend l'un ou l'autre."""
-    words = phrase.replace("-", " ").split()
-    return " ".join({"vingts": "vingt", "cents": "cent"}.get(w, w) for w in words)
-
-
 def find(heard, book):
     """CarIdx visés par la phrase entendue; [] si le pilote n'est pas compris; None si ce n'est pas cette commande."""
     if heard in book:
@@ -121,8 +117,27 @@ def find(heard, book):
     return hit
 
 
-def answer(indexes, snap, session):
-    """Position des pilotes visés (dans leur catégorie) → liste de (phrase, paramètres)."""
+def gap(idx, snap, session, lang):
+    """Écart en course avec un pilote de ma catégorie : [(phrase, paramètres)], vide si inconnu."""
+    me, classes = snap.get("PlayerCarIdx"), snap.get("CarIdxClass") or []
+    if me is None or idx == me or "CarIdxLap" not in snap or not is_race(snap, session):
+        return []
+    if classes and classes[idx] != classes[me]:
+        return []                   # le temps estimé dépend de la catégorie : pas comparable
+    ref = lap_ref(snap, session)
+    rel = relative(snap, idx, ref)
+    if rel is None:
+        return []
+    side, laps = "ahead" if rel > 0 else "behind", int(abs(rel) / ref)
+    if laps >= 2:
+        return [(f"driver_laps_{side}", {"n": laps})]
+    if laps == 1:
+        return [(f"driver_lap_{side}", {})]
+    return [(f"driver_gap_{side}", {"gap": num(abs(rel), lang)})]
+
+
+def answer(indexes, snap, session, lang="fr"):
+    """Position des pilotes visés (dans leur catégorie), et écart avec moi → liste de (phrase, paramètres)."""
     pos = None if snap is None else snap.get("CarIdxClassPosition") or snap.get("CarIdxPosition")
     if not pos:
         return [("no_data", {})]
@@ -144,4 +159,5 @@ def answer(indexes, snap, session):
             out.append(("driver_pos_none", params))
         else:
             out.append(("driver_pos_class" if multi else "driver_pos", {**params, "p": pos[i]}))
+            out += gap(i, snap, session, lang)
     return out

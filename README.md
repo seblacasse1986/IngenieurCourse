@@ -7,6 +7,7 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
 - **Spotter** : voiture à gauche / à droite, trois de front (au milieu, à gauche, à droite), dégagé, « toujours là » si la voiture reste à côté. Se tait aux puits et à basse vitesse.
 - **Ingénieur** : consommation moyenne d'essence (3 derniers tours valides) et autonomie en tours, annoncée à la ligne (aux 5 tours, puis à chaque tour sous 5 tours d'essence). Les tours au stand, les ravitaillements, les resets et la voiture arrêtée sont écartés de la moyenne.
 - **Écarts** : temps avec le pilote devant et derrière (ta catégorie) et tendance (« tu reprends 3 dixièmes au tour », « il te reprend… »), mesurée à chaque passage de ligne sur les 3 derniers tours. Alerte automatique quand tu rattrapes la voiture devant (moins de 3 s) ou que celle derrière revient (moins de 1,5 s). Hors course : écart au meilleur tour.
+- **Stratégie** (en course) : fenêtre d'arrêt selon l'essence, tour conseillé, pneus à changer ou à garder (rythme des tours, usure lue au stand, température de piste), piste qui se mouille ou qui sèche. iRacing ne donne pas les prévisions aux applications : dis « pluie dans vingt minutes » et l'arrêt est recalé sur la pluie. Annonce l'arrêt deux tours avant, puis au tour voulu.
 - **Commandes vocales** : tiens la touche **E** (bip), pose ta question, relâche. L'application n'écoute que pendant l'appui : tu peux parler à tes amis avec une autre touche sans la déranger. Reconnaissance hors ligne (Vosk), limitée à la liste de commandes :
 
   | Commande | Français | English |
@@ -16,12 +17,16 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
   | Écarts | écart devant · écart derrière · écarts (les deux) | gap ahead · gap behind · gaps |
   | Pilote devant / derrière (iRating, licence, SR) | qui est devant · info devant · pilote devant · qui est derrière · info derrière · pilote derrière | who is ahead · who is in front · driver ahead · who is behind · driver behind |
   | Position d'un pilote | position de Tremblay · où est Tremblay · position du 42 · où est le 42 · où est le numéro 42 | position of Smith · where is Smith · where is number 42 · where is car 42 |
+  | Stratégie d'arrêt | stratégie · quand je m'arrête · quel tour pour l'arrêt | strategy · when do I pit · when should I box |
+  | Pneus : changer ou garder | conseil pneus · état des pneus | tire advice · tire status |
+  | Météo | météo · la météo · est-ce qu'il pleut | weather · is it raining |
+  | Annoncer la pluie prévue | pluie dans vingt minutes (2 à 5, puis par 5 jusqu'à 60) · annule la pluie | rain in twenty minutes · cancel the rain |
   | Dernier tour | dernier tour · temps du dernier tour | last lap · last lap time |
   | Meilleur tour | meilleur tour · temps du meilleur tour | best lap · best lap time |
   | Fin de course | tours restants · combien de tours · temps restant | laps remaining · how many laps · time remaining |
   | Radio | radio · test radio · tu m'entends | radio check · can you hear me |
 
-  Position d'un pilote : nom, prénom ou les deux. La reconnaissance hors ligne ne connaît pas tous les noms : si le nom ne passe pas, donne le numéro.
+  Position d'un pilote, et en course son écart avec toi (même catégorie) : nom, prénom ou les deux. La reconnaissance hors ligne ne connaît pas tous les noms : si le nom ne passe pas, donne le numéro.
 
   **Arrêt au stand** (réglé directement dans iRacing, l'ingénieur confirme) :
 
@@ -51,7 +56,7 @@ python -m ingenieur --replay FICHIER.ibt --speed 0 --mute    # texte seulement, 
 python -m unittest discover -s tests     # tests
 ```
 
-Les réglages (langue, touche du push-to-talk, commandes vocales, spotter, annonces d'essence, volume, vitesse de la voix) sont enregistrés dans `%LOCALAPPDATA%\IngenieurCourse\settings.json`. Les options en ligne de commande ont priorité.
+Les réglages (langue, touche du push-to-talk, commandes vocales, spotter, annonces d'essence et de stratégie, volume, vitesse de la voix) sont enregistrés dans `%LOCALAPPDATA%\IngenieurCourse\settings.json`. Les options en ligne de commande ont priorité.
 
 La télémétrie en mémoire doit être activée dans iRacing (`irsdkEnableMem=1` dans `Documents\iRacing\app.ini`, c'est le cas par défaut).
 

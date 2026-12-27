@@ -9,12 +9,14 @@ REFUEL_JUMP = 0.5       # litres : une hausse plus grande = ravitaillement (tour
 ANNOUNCE_EVERY = 5      # tours entre deux annonces quand il reste de la marge
 ANNOUNCE_BELOW = 5      # sous ce nombre de tours d'essence : annonce à chaque tour
 MIN_LAP_FUEL = 0.1      # litres : moins que ça = voiture arrêtée ou reset (tour non valide)
+PARADE, CHECKERED = 3, 5   # irsdk_SessionState : tour de formation; dès 5, course finie
 OUTLIER = 0.5           # un tour à ±50 % de la moyenne est écarté (reset, remorquage, ravitaillement partiel)
 
 
 class FuelEngineer:
     def __init__(self):
         self.usage = deque(maxlen=AVG_LAPS)
+        self.odd = None         # dernier tour écarté : si le suivant lui ressemble, c'est la moyenne qui était fausse
         self.lap = None
         self.lap_start_fuel = None
         self.lap_clean = False
@@ -46,11 +48,24 @@ class FuelEngineer:
             plausible = used > MIN_LAP_FUEL and (avg is None or abs(used - avg) <= OUTLIER * avg)
             if self.lap_clean and plausible:
                 self.usage.append(used)
+                self.odd = None
                 out = self.announce(fuel)
+            elif self.lap_clean and used > MIN_LAP_FUEL:
+                if self.odd and abs(used - self.odd) <= 0.2 * self.odd:
+                    self.usage.clear()
+                    self.usage.extend((self.odd, used))
+                    self.odd = None
+                    out = self.announce(fuel)
+                else:
+                    self.odd = used
         elif self.lap is not None and lap == self.lap:
             return []
+        if t.get("SessionState", 0) >= CHECKERED:
+            out = []                   # après l'arrivée, l'essence n'importe plus
         # nouveau tour (ou premier tour vu, ou saut de tours : reprise, nouvelle session)
-        self.lap, self.lap_start_fuel, self.lap_clean = lap, fuel, not pit
+        self.lap, self.lap_start_fuel = lap, fuel
+        # le « tour 0 » (grille) et le tour de formation ne comptent pas dans la consommation
+        self.lap_clean = not pit and lap >= 1 and t.get("SessionState") != PARADE
         return out
 
     def announce(self, fuel):
