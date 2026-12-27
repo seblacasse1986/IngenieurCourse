@@ -714,6 +714,135 @@ class StrategyTest(unittest.TestCase):
         self.assertEqual(match("ajoute quatre vingt-cinq litres", "fr"), ("fuel_add", 85))
 
 
+def drive_lap(lap, t0, brake=900.0, peak=0.7, slow=25.0, gas=1100.0, length=2000.0, **kw):
+    """Un tour simulé (60 Hz) d'un circuit de 2 km à un virage (à 1000 m)."""
+    x, t, v, out = 0.0, t0, 60.0, []
+    while x < length:
+        if brake <= x < 1000:
+            target, b, g = slow, peak, 0.0
+        elif 1000 <= x < gas:
+            target, b, g = slow, 0.0, 0.0
+        else:
+            target, b, g = 60.0, 0.0, 1.0
+        v += max(-60 * peak / 60, min(12 / 60, target - v))
+        out.append({"SessionNum": 0, "SessionTime": t, "Lap": lap, "LapDistPct": x / length, "Speed": v, "Brake": b,
+                    "Throttle": g, "IsOnTrack": True, "OnPitRoad": False, "PlayerCarMyIncidentCount": 0, **kw})
+        x, t = x + v / 60, t + 1 / 60
+    return out, t
+
+
+class CoachTest(unittest.TestCase):
+    session = {"car": "ferrari296gt3", "track": "essai", "track_len": 2000.0}
+
+    def setUp(self):
+        from ingenieur import coach
+        self.m = coach
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.c = self.new()
+
+    def new(self):
+        return self.m.Coach(self.m.Records(self.tmp.name))
+
+    def run_laps(self, *laps, coach=None):
+        """laps : réglages de chaque tour. Le dernier est complété par la première image du suivant."""
+        c, said, t = coach or self.c, [], 0.0
+        end = {k: v for k, v in laps[-1].items() if k == "TrackWetness"}
+        for n, kw in enumerate((*laps, end), 1):
+            frames, t = drive_lap(n, t, **kw)
+            for fr in frames[:1] if n > len(laps) else frames:
+                said += [(n - 1, *e) for e in c.update(fr, self.session)]
+        return said
+
+    def test_parse_my_car(self):
+        info = ("DriverInfo:\n DriverCarIdx: 1\n Drivers:\n - CarIdx: 0\n   CarPath: mx5\n"
+                " - CarIdx: 1\n   CarPath: ferrari296gt3\n")
+        self.assertEqual(self.m.parse_session(info), {"car": "ferrari296gt3"})
+        self.assertEqual(self.m.parse_session(YAML), {"car": None})
+
+    def test_one_corner_found_and_measured(self):
+        self.run_laps({})
+        lap = self.c.record
+        self.assertEqual(len(self.m.corners(lap)), 1)
+        got = self.m.measure(lap, self.m.corners(lap)[0])
+        self.assertAlmostEqual(got["brake"], 900, delta=10)
+        self.assertAlmostEqual(got["gas"], 1100, delta=10)
+        self.assertAlmostEqual(got["speed"], 25.0, delta=0.5)
+
+    def advice(self, **now):
+        c = self.new()
+        c.records.folder = os.path.join(self.tmp.name, str(len(os.listdir(self.tmp.name))))
+        self.run_laps({}, *[now] * 3, coach=c)
+        return c.answer("coach", "fr")
+
+    def test_each_kind_of_advice(self):
+        self.assertEqual(self.advice(), [("coach_good", {})])
+        got = self.advice(gas=1115.0)
+        self.assertEqual(got[0][0], "coach_where")
+        self.assertEqual((got[0][1]["n"], got[0][1]["v"]), (1, 90))
+        self.assertEqual(got[1], ("coach_gas_earlier", {"m": 15}))
+        self.assertEqual(self.advice(brake=880.0)[1], ("coach_brake_later", {"m": 15}))       # 20 m : par étapes de 15 au plus
+        self.assertEqual(self.advice(slow=22.0)[1], ("coach_carry_speed", {"k": 5}))
+
+    def test_brake_softer_but_longer(self):
+        """Zandvoort, premier freinage : 92 % pendant 3,8 s au tour 3, 74 % pendant 4,2 s au meilleur tour."""
+        best = {"brake": 200.0, "peak": 0.74, "speed": 24.2, "gas": 415.0, "coast": 0.1, "time": 9.0}
+        now = {**best, "peak": 0.92, "speed": 23.0, "gas": 430.0, "time": 9.3}
+        self.assertEqual(self.m.diagnose(now, best), ("coach_brake_softer", {}))
+        late = {**best, "brake": 215.0, "gas": 430.0}
+        self.assertEqual(self.m.diagnose(late, best), ("coach_brake_earlier", {"m": 15}))
+        self.assertEqual(self.m.diagnose({**best, "coast": 0.6}, best), ("coach_no_coasting", {}))
+        self.assertEqual(self.m.diagnose(best, best), ("coach_line", {}))
+
+    def test_pace_getting_worse_then_better(self):
+        said = self.run_laps(*[{}] * 4, *[{"gas": 1120.0}] * 4, *[{}] * 5)
+        self.assertEqual([(n, k) for n, k, _ in said if k.startswith("pace")], [(6, "pace_worse"), (10, "pace_better")])
+        self.assertEqual([k for n, k, _ in said if n == 6], ["pace_worse", "coach_where", "coach_gas_earlier"])
+
+    def test_best_lap_announced(self):
+        said = self.run_laps(*[{"gas": 1120.0}] * 4, {})
+        self.assertEqual([(n, k) for n, k, _ in said], [(5, "pace_best")])
+
+    def test_bad_laps_ignored(self):
+        self.run_laps({}, {"OnPitRoad": True}, {"SessionState": 3}, {"slow": 8.0}, {})
+        self.assertEqual([n for n, _ in self.c.times], [1, 5])
+        frames, t = drive_lap(1, 0.0)
+        c = self.new()
+        frames[300]["PlayerCarMyIncidentCount"] = 1
+        for fr in frames[300:]:
+            fr["PlayerCarMyIncidentCount"] = 1
+        for fr in frames + drive_lap(2, t, PlayerCarMyIncidentCount=1)[0][:1]:
+            c.update(fr, self.session)
+        self.assertEqual(c.times, [])
+
+    def test_record_kept_between_sessions_dry_and_wet_apart(self):
+        self.run_laps({})
+        c = self.new()
+        self.run_laps(*[{"gas": 1120.0}] * 3, coach=c)
+        self.assertEqual(c.answer("coach", "fr")[1], ("coach_gas_earlier", {"m": 15}))     # contre mon record, pas contre moi
+        wet = self.new()
+        self.run_laps(*[{"gas": 1120.0, "TrackWetness": 6}] * 3, coach=wet)
+        self.assertEqual(wet.answer("coach", "fr"), [("coach_good", {})])
+        mixed = self.new()
+        self.run_laps({}, {"TrackWetness": 6}, coach=mixed)                                  # la pluie arrive : on repart à zéro
+        self.assertEqual([n for n, _ in mixed.times], [2])
+        self.assertEqual(self.new().answer("coach", "fr"), [("coach_wait", {})])
+        self.assertEqual(self.new().answer("pace", "fr"), [("no_lap_time", {})])
+
+    def test_spoken_in_both_languages(self):
+        t = self.m.tenths
+        self.assertEqual([t(x, "fr") for x in (0.1, 0.3, 1.1, 2.0)], ["1 dixième", "3 dixièmes", "1,1 seconde", "2 secondes"])
+        self.assertEqual(t(1.1, "en"), "1.1 seconds")
+        self.run_laps({}, *[{"gas": 1120.0}] * 6)
+        for lang in ("fr", "en"):
+            for key in ("pace", "coach"):
+                for k, p in self.c.answer(key, lang):
+                    text(k, lang, **p)
+            for k in PHRASES:
+                if k.startswith("coach_"):
+                    text(k, lang, n=1, v=90, d="x", m=10, k=5)
+
+
 class DriversTest(unittest.TestCase):
     CARS = {0: {"name": "Alice Martin", "number": "12"}, 1: {"name": "Moi Pilote", "number": "7"},
             2: {"name": "Bob Tremblay2", "number": "07"}, 3: {"name": "Zoé Tremblay", "number": "123"}}

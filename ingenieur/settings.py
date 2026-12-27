@@ -11,6 +11,7 @@ DEFAULTS = {
     "fuel": True,           # annonces d'essence automatiques
     "gaps": True,           # alertes d'écart (on rattrape devant, on se fait rattraper)
     "strategy": True,       # annonces de stratégie (arrêt, pluie, température de piste)
+    "pace": True,           # annonces de rythme (temps qui s'améliorent ou se dégradent)
     "volume": 100,          # 0-100
     "rate": 2,              # vitesse de la voix, -10 à 10
 }

@@ -8,6 +8,7 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
 - **Ingénieur** : consommation moyenne d'essence (3 derniers tours valides) et autonomie en tours, annoncée à la ligne (aux 5 tours, puis à chaque tour sous 5 tours d'essence). Les tours au stand, les ravitaillements, les resets et la voiture arrêtée sont écartés de la moyenne.
 - **Écarts** : temps avec le pilote devant et derrière (ta catégorie) et tendance (« tu reprends 3 dixièmes au tour », « il te reprend… »), mesurée à chaque passage de ligne sur les 3 derniers tours. Alerte automatique quand tu rattrapes la voiture devant (moins de 3 s) ou que celle derrière revient (moins de 1,5 s). Hors course : écart au meilleur tour.
 - **Stratégie** (en course) : fenêtre d'arrêt selon l'essence, tour conseillé, pneus à changer ou à garder (rythme des tours, usure lue au stand, température de piste), piste qui se mouille ou qui sèche. iRacing ne donne pas les prévisions aux applications : dis « pluie dans vingt minutes » et l'arrêt est recalé sur la pluie. Annonce l'arrêt deux tours avant, puis au tour voulu, avec les litres à mettre (et une alerte si l'essence demandée dans iRacing ne suffit pas), la position à la sortie et le trafic devant et derrière. La prédiction suppose que les autres ne s'arrêtent pas.
+- **Rythme et pilotage** : annonce ton meilleur tour, et si tes temps s'améliorent ou se dégradent (3 derniers tours propres contre les 3 d'avant). Quand ça se dégrade, il dit où. Sur demande, les deux freinages où tu perds le plus et quoi changer : freiner plus tard ou plus tôt, moins fort mais plus longtemps, reprendre les gaz plus tôt, garder plus de vitesse. Il te compare à tes propres meilleurs passages. Les freinages sont numérotés depuis la ligne : ce ne sont pas les numéros officiels des virages. `python -m ingenieur.coach` reprend tes records dans tes télémétries.
 - **Commandes vocales** : tiens la touche **E** (bip), pose ta question, relâche. L'application n'écoute que pendant l'appui : tu peux parler à tes amis avec une autre touche sans la déranger. Reconnaissance hors ligne (Vosk), limitée à la liste de commandes :
 
   | Commande | Français | English |
@@ -23,6 +24,8 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
   | Pneus : changer ou garder | conseil pneus · état des pneus | tire advice · tire status |
   | Météo | météo · la météo · est-ce qu'il pleut | weather · is it raining |
   | Annoncer la pluie prévue | pluie dans vingt minutes (2 à 5, puis par 5 jusqu'à 60) · annule la pluie | rain in twenty minutes · cancel the rain |
+  | Rythme | mon rythme · comment est mon rythme | my pace · how is my pace |
+  | Conseils de pilotage | où je perds du temps · où je peux m'améliorer · conseil de pilotage | where am I losing time · where can I improve · driving advice |
   | Dernier tour | dernier tour · temps du dernier tour | last lap · last lap time |
   | Meilleur tour | meilleur tour · temps du meilleur tour | best lap · best lap time |
   | Fin de course | tours restants · combien de tours · temps restant | laps remaining · how many laps · time remaining |

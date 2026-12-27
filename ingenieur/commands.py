@@ -35,6 +35,10 @@ COMMANDS = {
     "weather": {"fr": ["météo", "la météo", "est-ce qu'il pleut"], "en": ["weather", "is it raining"]},
     "rain_in": {"fr": ["pluie dans {m} minutes"], "en": ["rain in {m} minutes"]},
     "rain_cancel": {"fr": ["annule la pluie"], "en": ["cancel the rain"]},
+    # --- rythme et pilotage (coach.py) ---
+    "pace": {"fr": ["mon rythme", "comment est mon rythme"], "en": ["my pace", "how is my pace"]},
+    "coach": {"fr": ["où je perds du temps", "où je peux m'améliorer", "conseil de pilotage"],
+              "en": ["where am i losing time", "where can i improve", "driving advice"]},
     # --- stand (pit.py) ---
     "tires_all": {"fr": ["quatre pneus", "change les pneus", "change les quatre pneus"],
                   "en": ["four tires", "change all tires", "all four tires"]},
@@ -59,6 +63,7 @@ COMMANDS = {
 }
 PIT_COMMANDS = {k for k in COMMANDS if k.startswith(("tires_", "pressure_", "fuel_", "wet_", "dry_"))
                 or k in ("repair", "no_repair", "windshield", "clear_stop", "pit_status")}
+COACH_COMMANDS = {"pace", "coach"}
 STRATEGY_COMMANDS = {"strategy", "pit_exit", "service_together", "service_split", "tire_advice", "weather", "rain_in", "rain_cancel"}
 # nombres dits dans les commandes ({n} : psi, {l} : litres, {m} : minutes) — mots connus des modèles Vosk
 NUMBERS = {

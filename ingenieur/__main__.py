@@ -8,7 +8,7 @@ import argparse
 import sys
 import time
 
-from . import commands, drivers, gaps, pit, pitlane, settings
+from . import coach, commands, drivers, gaps, pit, pitlane, settings
 from .engineer import FuelEngineer
 from .gaps import Gaps
 from .irsdk import IbtFile, LiveSdk
@@ -20,10 +20,11 @@ from .voice import Voice
 class Race:
     """Relie la télémétrie aux rôles (spotter, ingénieur) et à la voix."""
 
-    def __init__(self, voice, spotter=True, fuel=True, gaps=True, strategy=True):
+    def __init__(self, voice, spotter=True, fuel=True, gaps=True, strategy=True, pace=True):
         self.voice = voice
         self.spotter_on, self.fuel_on, self.gaps_on = spotter, fuel, gaps   # annonces automatiques (réglages)
         self.strategy_on, self.strategy = strategy, Strategy()
+        self.pace_on, self.coach = pace, coach.Coach()
         self.gaps = Gaps()
         self.spotter = Spotter()
         self.fuel = FuelEngineer()
@@ -76,6 +77,10 @@ class Race:
             for reply, params in self.strategy.answer(key, value, self.last, self.session, self.fuel, self.voice.lang):
                 self.voice.say(reply, **params)
             return
+        elif key in commands.COACH_COMMANDS:
+            for reply, params in self.coach.answer(key, self.voice.lang):
+                self.voice.say(reply, **params)
+            return
         elif key in commands.PIT_COMMANDS:
             reply, params = pit.handle(key, value, self.last, self.fuel, self.session, self.voice.lang, self.send)
         else:
@@ -95,13 +100,17 @@ class Race:
         for key, params in self.strategy.update(snap, self.session, self.fuel, self.voice.lang):
             if self.strategy_on:
                 self.voice.say(key, **params)
+        for key, params in self.coach.update(snap, self.session, self.voice.lang):
+            if self.pace_on:
+                self.voice.say(key, **params)
         for key, params in self.gaps.update(snap, self.session, self.voice.lang):
             if self.gaps_on:
                 self.voice.say(key, **params)
 
 
 def parse_session(info):
-    return {**pit.parse_session(info), **gaps.parse_session(info), **pitlane.parse_session(info)}
+    return {**pit.parse_session(info), **gaps.parse_session(info), **pitlane.parse_session(info),
+            **coach.parse_session(info)}
 
 
 def stamp(race):
@@ -169,7 +178,7 @@ def main(argv=None):
     p.add_argument("--ptt", default=cfg["ptt"], metavar="TOUCHE", help=f"touche du push-to-talk (réglée : {cfg['ptt']})")
     p.add_argument("--no-ptt", action="store_true", help="sans commandes vocales")
     a = p.parse_args(argv)
-    race = Race(None, spotter=cfg["spotter"], fuel=cfg["fuel"], gaps=cfg["gaps"], strategy=cfg["strategy"])
+    race = Race(None, spotter=cfg["spotter"], fuel=cfg["fuel"], gaps=cfg["gaps"], strategy=cfg["strategy"], pace=cfg["pace"])
     voice = Voice(a.lang, mute=a.mute, log=stamp(race), rate=cfg["rate"], volume=cfg["volume"])
     race.voice = voice
     if not a.mute:
