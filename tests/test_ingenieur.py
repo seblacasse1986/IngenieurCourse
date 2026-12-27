@@ -908,6 +908,32 @@ class FieldStrengthTest(unittest.TestCase):
         self.assertEqual(self.m.parse_session(info), {"classes": {0: 7, 1: 8}, "me": 1})
 
 
+@unittest.skipUnless(os.name == "nt", "Windows seulement")
+class SingleInstanceTest(unittest.TestCase):
+    def test_new_one_replaces_the_old_one(self):
+        import subprocess
+        import sys
+        name = f"Local\\IngenieurCourseTest{os.getpid()}"
+        code = ("import sys, time; from ingenieur.single import take_over; sys.stdout.reconfigure(encoding='utf-8');"
+                "print(take_over(sys.argv[1]), flush=True); time.sleep(20)")
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        start = lambda: subprocess.Popen([sys.executable, "-c", code, name], cwd=root, stdout=subprocess.PIPE, encoding="utf-8")
+        old = start()
+        try:
+            self.assertEqual(old.stdout.readline().strip(), "seul")
+            new = start()
+            try:
+                self.assertEqual(new.stdout.readline().strip(), "remplacé")
+                self.assertEqual(old.wait(5), 0)            # parti proprement
+                self.assertIsNone(new.poll())               # le nouveau reste
+            finally:
+                new.kill()
+                new.communicate()
+        finally:
+            old.kill()
+            old.communicate()
+
+
 class IncidentsTest(unittest.TestCase):
     def setUp(self):
         from ingenieur import incidents

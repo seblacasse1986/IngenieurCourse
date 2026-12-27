@@ -66,6 +66,8 @@ python -m ingenieur --replay FICHIER.ibt --speed 0 --mute    # texte seulement, 
 python -m unittest discover -s tests     # tests
 ```
 
+Un seul ingénieur tourne à la fois : en démarrer un nouveau ferme l'ancien.
+
 Les réglages (langue, touche du push-to-talk, commandes vocales, spotter, annonces d'essence et de stratégie, volume, vitesse de la voix) sont enregistrés dans `%LOCALAPPDATA%\IngenieurCourse\settings.json`. Les options en ligne de commande ont priorité.
 
 La télémétrie en mémoire doit être activée dans iRacing (`irsdkEnableMem=1` dans `Documents\iRacing\app.ini`, c'est le cas par défaut).

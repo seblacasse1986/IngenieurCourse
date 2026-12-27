@@ -8,7 +8,7 @@ import argparse
 import sys
 import time
 
-from . import coach, commands, drivers, gaps, incidents, pit, pitlane, settings, sof
+from . import coach, commands, drivers, gaps, incidents, pit, pitlane, settings, single, sof
 from .engineer import FuelEngineer
 from .gaps import Gaps
 from .irsdk import IbtFile, LiveSdk
@@ -200,6 +200,13 @@ def main(argv=None):
     p.add_argument("--ptt", default=cfg["ptt"], metavar="TOUCHE", help=f"touche du push-to-talk (réglée : {cfg['ptt']})")
     p.add_argument("--no-ptt", action="store_true", help="sans commandes vocales")
     a = p.parse_args(argv)
+    if not a.replay:
+        place = single.take_over()
+        if place == "remplacé":
+            print("L'ingénieur déjà ouvert a été remplacé.")
+        elif place == "occupé":
+            print("Un autre ingénieur tourne encore et ne répond pas : ferme sa fenêtre, puis relance.")
+            return 1
     race = Race(None, spotter=cfg["spotter"], fuel=cfg["fuel"], gaps=cfg["gaps"], strategy=cfg["strategy"], pace=cfg["pace"],
                 advice=cfg["coach"], incidents_on=cfg["incidents"], sof_on=cfg["sof"])
     voice = Voice(a.lang, mute=a.mute, log=stamp(race), rate=cfg["rate"], volume=cfg["volume"])

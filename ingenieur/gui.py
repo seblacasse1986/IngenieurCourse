@@ -139,7 +139,7 @@ class SettingsWindow:
     def start(self):
         settings.save(self.values())
         os.startfile(os.path.join(HERE, "lancer.bat"))
-        self.status.set("Ingénieur démarré dans sa propre fenêtre.")
+        self.status.set("Ingénieur démarré dans sa propre fenêtre (il remplace celui qui tournait).")
 
     def test_voice(self):
         v = self.values()
