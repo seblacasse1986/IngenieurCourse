@@ -799,6 +799,39 @@ class CoachTest(unittest.TestCase):
         self.assertEqual([(n, k) for n, k, _ in said if k.startswith("pace")], [(6, "pace_worse"), (10, "pace_better")])
         self.assertEqual([k for n, k, _ in said if n == 6], ["pace_worse", "coach_where", "coach_gas_earlier"])
 
+    def test_advice_switched_off_and_on_by_voice(self):
+        from unittest import mock
+        from ingenieur import settings
+        from ingenieur.__main__ import Race
+
+        class FakeVoice:
+            lang, log = "fr", staticmethod(lambda msg: None)
+
+            def __init__(self):
+                self.said = []
+
+            def say(self, key, **params):
+                self.said.append(key)
+
+        file = os.path.join(self.tmp.name, "settings.json")
+        events = [("pace_worse", {"d": "3 dixièmes"}), ("coach_where", {"n": 1, "v": 90, "d": "3 dixièmes"})]
+        with mock.patch.object(settings, "path", lambda: file):
+            race = Race(FakeVoice())
+            race.coach.update = lambda *a: events
+            snap = {"Lap": 1, "FuelLevel": 10.0}
+            race.step(snap)
+            self.assertEqual(race.voice.said, ["pace_worse", "coach_where"])
+            race.heard("coupe les conseils", "fr")
+            race.step(snap)
+            self.assertEqual(race.voice.said[2:], ["advice_off", "pace_worse"])       # le rythme reste annoncé
+            self.assertIs(settings.load()["coach"], False)
+            race.heard("où je perds du temps", "fr")
+            self.assertEqual(race.voice.said[-1], "coach_wait")                       # sur demande : toujours là
+            race.heard("active les conseils", "fr")
+            race.step(snap)
+            self.assertEqual(race.voice.said[-3:], ["advice_on", "pace_worse", "coach_where"])
+            self.assertIs(settings.load()["coach"], True)
+
     def test_best_lap_announced(self):
         said = self.run_laps(*[{"gas": 1120.0}] * 4, {})
         self.assertEqual([(n, k) for n, k, _ in said], [(5, "pace_best")])

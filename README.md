@@ -26,6 +26,7 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
   | Annoncer la pluie prévue | pluie dans vingt minutes (2 à 5, puis par 5 jusqu'à 60) · annule la pluie | rain in twenty minutes · cancel the rain |
   | Rythme | mon rythme · comment est mon rythme | my pace · how is my pace |
   | Conseils de pilotage | où je perds du temps · où je peux m'améliorer · conseil de pilotage | where am I losing time · where can I improve · driving advice |
+  | Conseils automatiques : couper, remettre | coupe les conseils · arrête les conseils · active les conseils | turn off advice · stop the advice · turn on advice |
   | Dernier tour | dernier tour · temps du dernier tour | last lap · last lap time |
   | Meilleur tour | meilleur tour · temps du meilleur tour | best lap · best lap time |
   | Fin de course | tours restants · combien de tours · temps restant | laps remaining · how many laps · time remaining |

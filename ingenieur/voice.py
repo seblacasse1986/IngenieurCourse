@@ -206,6 +206,8 @@ PHRASES = {
                   "en": "Last clean lap {t}, {d} off your best"},
     "pace_last_best": {"fr": "Dernier tour propre {t}, c'est ton meilleur",
                        "en": "Last clean lap {t}, that's your best"},
+    "advice_on": {"fr": "Conseils de pilotage activés", "en": "Driving advice on"},
+    "advice_off": {"fr": "Conseils coupés. Tu peux encore me les demander", "en": "Driving advice off. You can still ask me"},
     "coach_wait": {"fr": "Il me faut trois tours propres pour te conseiller",
                    "en": "I need three clean laps to advise you"},
     "coach_good": {"fr": "Tu es à ton meilleur niveau partout, continue",

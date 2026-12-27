@@ -39,6 +39,8 @@ COMMANDS = {
     "pace": {"fr": ["mon rythme", "comment est mon rythme"], "en": ["my pace", "how is my pace"]},
     "coach": {"fr": ["où je perds du temps", "où je peux m'améliorer", "conseil de pilotage"],
               "en": ["where am i losing time", "where can i improve", "driving advice"]},
+    "advice_on": {"fr": ["active les conseils"], "en": ["turn on advice"]},
+    "advice_off": {"fr": ["coupe les conseils", "arrête les conseils"], "en": ["turn off advice", "stop the advice"]},
     # --- stand (pit.py) ---
     "tires_all": {"fr": ["quatre pneus", "change les pneus", "change les quatre pneus"],
                   "en": ["four tires", "change all tires", "all four tires"]},

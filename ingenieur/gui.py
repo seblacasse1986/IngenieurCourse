@@ -43,6 +43,7 @@ class SettingsWindow:
         self.gaps = tk.BooleanVar(value=cfg["gaps"])
         self.strategy = tk.BooleanVar(value=cfg["strategy"])
         self.pace = tk.BooleanVar(value=cfg["pace"])
+        self.coach = tk.BooleanVar(value=cfg["coach"])
         self.volume = tk.IntVar(value=cfg["volume"])
         self.rate = tk.IntVar(value=cfg["rate"])
         self.status = tk.StringVar()
@@ -77,8 +78,10 @@ class SettingsWindow:
             row=r + 3, column=0, columnspan=3, sticky="w", pady=(4, 0))
         ttk.Checkbutton(f, text="Rythme (temps qui s'améliorent ou se dégradent)", variable=self.pace).grid(
             row=r + 4, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(f, text="Conseils de pilotage (où tu perds du temps)", variable=self.coach).grid(
+            row=r + 5, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
-        r = self.section(f, r + 5, "VOIX")
+        r = self.section(f, r + 6, "VOIX")
         r = self.slider(f, r, "Volume", self.volume, 0, 100)
         r = self.slider(f, r, "Vitesse", self.rate, -10, 10)
 
@@ -105,6 +108,7 @@ class SettingsWindow:
         return {"lang": self.lang.get(), "ptt": self.ptt.get(), "voice_commands": self.voice_commands.get(),
                 "spotter": self.spotter.get(), "fuel": self.fuel.get(), "gaps": self.gaps.get(),
                 "strategy": self.strategy.get(), "pace": self.pace.get(),
+                "coach": self.coach.get(),
                 "volume": int(self.volume.get()), "rate": int(self.rate.get())}
 
     def capture_key(self):

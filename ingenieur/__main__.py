@@ -20,11 +20,11 @@ from .voice import Voice
 class Race:
     """Relie la télémétrie aux rôles (spotter, ingénieur) et à la voix."""
 
-    def __init__(self, voice, spotter=True, fuel=True, gaps=True, strategy=True, pace=True):
+    def __init__(self, voice, spotter=True, fuel=True, gaps=True, strategy=True, pace=True, advice=True):
         self.voice = voice
         self.spotter_on, self.fuel_on, self.gaps_on = spotter, fuel, gaps   # annonces automatiques (réglages)
         self.strategy_on, self.strategy = strategy, Strategy()
-        self.pace_on, self.coach = pace, coach.Coach()
+        self.pace_on, self.advice_on, self.coach = pace, advice, coach.Coach()
         self.gaps = Gaps()
         self.spotter = Spotter()
         self.fuel = FuelEngineer()
@@ -77,6 +77,13 @@ class Race:
             for reply, params in self.strategy.answer(key, value, self.last, self.session, self.fuel, self.voice.lang):
                 self.voice.say(reply, **params)
             return
+        elif key in ("advice_on", "advice_off"):
+            self.advice_on = key == "advice_on"
+            try:
+                settings.save({**settings.load(), "coach": self.advice_on})   # gardé pour la prochaine fois
+            except OSError:
+                pass
+            reply, params = key, {}
         elif key in commands.COACH_COMMANDS:
             for reply, params in self.coach.answer(key, self.voice.lang):
                 self.voice.say(reply, **params)
@@ -101,7 +108,7 @@ class Race:
             if self.strategy_on:
                 self.voice.say(key, **params)
         for key, params in self.coach.update(snap, self.session, self.voice.lang):
-            if self.pace_on:
+            if self.advice_on if key.startswith("coach_") else self.pace_on:
                 self.voice.say(key, **params)
         for key, params in self.gaps.update(snap, self.session, self.voice.lang):
             if self.gaps_on:
@@ -178,7 +185,8 @@ def main(argv=None):
     p.add_argument("--ptt", default=cfg["ptt"], metavar="TOUCHE", help=f"touche du push-to-talk (réglée : {cfg['ptt']})")
     p.add_argument("--no-ptt", action="store_true", help="sans commandes vocales")
     a = p.parse_args(argv)
-    race = Race(None, spotter=cfg["spotter"], fuel=cfg["fuel"], gaps=cfg["gaps"], strategy=cfg["strategy"], pace=cfg["pace"])
+    race = Race(None, spotter=cfg["spotter"], fuel=cfg["fuel"], gaps=cfg["gaps"], strategy=cfg["strategy"], pace=cfg["pace"],
+                advice=cfg["coach"])
     voice = Voice(a.lang, mute=a.mute, log=stamp(race), rate=cfg["rate"], volume=cfg["volume"])
     race.voice = voice
     if not a.mute:
