@@ -466,6 +466,115 @@ class GapsTest(unittest.TestCase):
         self.assertEqual(match("driver behind", "en"), ("driver_behind", None))
 
 
+class DriversTest(unittest.TestCase):
+    CARS = {0: {"name": "Alice Martin", "number": "12"}, 1: {"name": "Moi Pilote", "number": "7"},
+            2: {"name": "Bob Tremblay2", "number": "07"}, 3: {"name": "Zoé Tremblay", "number": "123"}}
+
+    def setUp(self):
+        from ingenieur import drivers
+        self.d = drivers
+        self.session = {"cars": self.CARS}
+        self.snap = {"CarIdxClassPosition": [1, 2, 3, 0], "CarIdxClass": [5, 5, 5, 5]}
+
+    def test_parse_cars(self):
+        from ingenieur.gaps import parse_session
+        extra = (" - CarIdx: 3\n   UserName: Pace Car\n   CarNumber: \"0\"\n   CarIsPaceCar: 1\n"
+                 " - CarIdx: 4\n   UserName: Un Spectateur\n   IsSpectator: 1\n")
+        cars = parse_session(YAML + extra)["cars"]
+        self.assertEqual(cars[0], {"name": "Alice Martin", "number": "12"})
+        self.assertEqual(set(cars), {0, 1, 2})
+
+    def test_spoken_numbers(self):
+        n = self.d.spoken_numbers
+        self.assertEqual(n("7", "fr"), ["sept"])
+        self.assertEqual(n("007", "fr"), ["zéro zéro sept"])
+        self.assertEqual(n("123", "fr"), ["cent vingt-trois", "un vingt-trois", "un deux trois"])
+        self.assertEqual(n("123", "en"), ["one hundred twenty three", "one twenty three", "one two three"])
+        self.assertEqual([n(x, "fr")[0] for x in ("21", "71", "80", "81", "91", "99", "200", "205")],
+                         ["vingt-et-un", "soixante-et-onze", "quatre-vingts", "quatre-vingt-un", "quatre-vingt-onze",
+                          "quatre-vingt-dix-neuf", "deux cents", "deux cent cinq"])
+        self.assertNotIn("quatre vingt-trois", n("423", "fr"))      # s'entend comme 83
+
+    def test_no_two_numbers_said_the_same(self):
+        for lang in ("fr", "en"):
+            seen = {}
+            for x in [str(i) for i in range(1000)] + ["00", "01", "07", "007"]:
+                for form in self.d.spoken_numbers(x, lang):
+                    sound = form.replace("-", " ").replace("vingts", "vingt").replace("cents", "cent")
+                    self.assertEqual(seen.setdefault(sound, x), x, sound)
+
+    def test_names_limited_to_known_words(self):
+        known = {"la", "casse", "zoé", "lévesque"}.__contains__
+        self.assertEqual(self.d.spoken_names("Zoe Lacasse2", known), ["la casse", "zoé", "zoé la casse"])
+        self.assertEqual(self.d.spoken_names("Xq Levesque", known), ["lévesque"])
+        self.assertEqual(self.d.spoken_names("Xq Zzyzx", known), [])
+
+    def test_phrasebook_and_answers(self):
+        book = self.d.phrasebook(self.CARS, "fr")
+        self.assertEqual(book["position de martin"], [0])
+        self.assertEqual(book["où est le sept"], [1])
+        self.assertEqual(book["où est le zéro sept"], [2])
+        self.assertEqual(self.d.answer([0], self.snap, self.session),
+                         [("driver_pos", {"name": "Martin", "num": "12", "p": 1})])
+        self.assertEqual(self.d.answer(book["où est tremblay"], self.snap, self.session),      # homonymes
+                         [("driver_pos", {"name": "Bob Tremblay", "num": "07", "p": 3}),
+                          ("driver_pos_none", {"name": "Zoé Tremblay", "num": "123"})])
+        self.assertEqual(self.d.answer([0, 1, 2, 3], self.snap, self.session), [("driver_many", {"n": 4})])
+        self.assertEqual(self.d.answer([0], None, self.session), [("no_data", {})])
+        self.snap["CarIdxClass"] = [5, 5, 6, 6]
+        self.assertEqual(self.d.answer([2], self.snap, self.session)[0][0], "driver_pos_class")
+
+    def test_same_sound_is_understood(self):
+        book = self.d.phrasebook({4: {"name": "X", "number": "588"}, 5: {"name": "Y", "number": "80"}}, "fr")
+        self.assertEqual(self.d.find("où est le cinq cent quatre vingt-huit", book), [4])
+        self.assertEqual(self.d.find("position du quatre vingt", book), [5])
+        self.assertEqual(self.d.find("où est le [unk]", book), [])
+        self.assertIsNone(self.d.find("position", book))
+
+    def test_does_not_shadow_fixed_commands(self):
+        from ingenieur import commands
+        for lang in ("fr", "en"):
+            self.assertFalse(set(self.d.phrasebook(self.CARS, lang)) & set(commands.phrases(lang)))
+
+    def test_race_updates_phrases_and_replies(self):
+        from ingenieur.__main__ import Race
+
+        class FakeVoice:
+            lang, said, log = "fr", [], staticmethod(lambda msg: None)
+
+            def say(self, key, **params):
+                self.said.append(text(key, "fr", **params))
+
+        class FakeListener:
+            lang, updates = "fr", []
+
+            def knows(self, word):
+                return True
+
+            def set_phrases(self, phrases):
+                self.updates.append(phrases)
+
+        race = Race(FakeVoice())
+        race.listener = FakeListener()
+        race.set_session(self.session)
+        race.set_session(dict(self.session))                         # mêmes pilotes : rien à refaire
+        self.assertEqual(len(race.listener.updates), 1)
+        self.assertIn("où est le douze", race.listener.updates[0])
+        self.assertIn("position", race.listener.updates[0])
+        race.last = self.snap
+        race.heard("où est le douze", "fr")
+        self.assertEqual(race.voice.said, ["Martin, numéro 12, est P1"])
+        u = race.understand
+        self.assertEqual(u("où est le douze", "fr"), (None, None, [0]))
+        self.assertEqual(u("position [unk]", "fr", "position [unk]"), (None, None, []))   # jamais ma position
+        self.assertEqual(u("position", "fr", "position"), ("position", None, None))
+        self.assertEqual(u("[unk] essence", "fr"), ("fuel", None, None))
+        self.assertEqual(u("pression moins cent", "fr", "pression moins un"), ("pressure_down", 1, None))
+        self.assertEqual(u("bla", "fr", "[unk]"), (None, None, None))
+        race.heard("où est [unk]", "fr")
+        self.assertEqual(race.voice.said[-1], "Pas compris le pilote, donne-moi son numéro")
+
+
 class PhrasesTest(unittest.TestCase):
     def test_every_phrase_in_both_languages(self):
         for key, langs in PHRASES.items():

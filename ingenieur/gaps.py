@@ -22,8 +22,8 @@ ALERT_EVERY = 2       # tours entre deux annonces automatiques du même côté
 
 def parse_session(info):
     """Noms des pilotes {CarIdx: nom}, fiches {CarIdx: {irating, lic, sr}}, types de séance {SessionNum: type},
-    temps au tour estimé."""
-    drivers, profiles = {}, {}
+    voitures en piste {CarIdx: {name, number}} (sans voiture de sécurité ni spectateurs), temps au tour estimé."""
+    drivers, profiles, cars = {}, {}, {}
     for block in re.split(r"\n\s*- CarIdx:", info)[1:]:
         idx = re.match(r"\s*(\d+)", block)
         name = re.search(r"\n\s*UserName:\s*([^\n]*)", block)
@@ -31,6 +31,9 @@ def parse_session(info):
             continue
         i = int(idx[1])
         drivers[i] = name[1].strip().strip('"')
+        number = re.search(r"\n\s*CarNumber:\s*\"?([^\"\n]*)", block)
+        if not re.search(r"\n\s*(?:CarIsPaceCar|IsSpectator):\s*1", block):
+            cars[i] = {"name": drivers[i], "number": number[1].strip() if number else ""}
         ir = re.search(r"\n\s*IRating:\s*(\d+)", block)
         lic = re.search(r"\n\s*LicString:\s*([A-Z]+)\s+([\d.]+)", block)
         profiles[i] = {"irating": int(ir[1]) if ir else 0,
@@ -38,7 +41,7 @@ def parse_session(info):
     types = {int(n): t.strip().strip('"') for n, t in
              re.findall(r"SessionNum:\s*(\d+)\s*\n(?:\s+\w+:[^\n]*\n)*?\s+SessionType:\s*([^\n]+)", info)}
     est = re.search(r"DriverCarEstLapTime:\s*([\d.]+)", info)
-    return {"drivers": drivers, "profiles": profiles, "session_types": types, "est_lap": float(est[1]) if est else None}
+    return {"drivers": drivers, "profiles": profiles, "cars": cars, "session_types": types, "est_lap": float(est[1]) if est else None}
 
 
 def short_name(full):

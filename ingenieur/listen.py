@@ -56,17 +56,31 @@ def key_down(vk):
 
 
 class Listener:
-    """Surveille la touche; à chaque phrase dite, appelle on_text(texte reconnu)."""
+    """Surveille la touche; à chaque phrase dite, appelle on_text(texte reconnu[, deuxième avis])."""
 
     def __init__(self, lang, phrases, on_text, key="E", log=print):
         import sounddevice   # noqa: F401  (vérifie la dépendance tout de suite)
         import vosk
         vosk.SetLogLevel(-1)
-        self.vosk, self.log, self.on_text = vosk, log, on_text
+        self.vosk, self.log, self.on_text, self.lang = vosk, log, on_text, lang
         self.model = vosk.Model(ensure_model(lang, log))
-        self.grammar = json.dumps(sorted(set(phrases)) + ["[unk]"], ensure_ascii=False)
+        self.fixed = self._grammar(phrases)
+        self.grammars = [self.fixed]
         self.vk, self.key = key_code(key), key.upper()
         self.audio = queue.Queue()
+
+    @staticmethod
+    def _grammar(phrases):
+        return json.dumps(sorted(set(phrases)) + ["[unk]"], ensure_ascii=False)
+
+    def set_phrases(self, phrases):
+        """Phrases reconnues à partir du prochain appui (elles changent avec les pilotes de la séance).
+        Les noms brouillent un peu les commandes fixes : celles-ci sont aussi écoutées seules, en deuxième avis."""
+        self.grammars = [self._grammar(phrases), self.fixed]
+
+    def knows(self, word):
+        """Ce mot est-il dans le vocabulaire du modèle?"""
+        return self.model.vosk_model_find_word(word) >= 0
 
     def start(self):
         threading.Thread(target=self._run, daemon=True).start()
@@ -85,18 +99,21 @@ class Listener:
         """Touche enfoncée : on passe le son au reconnaisseur jusqu'au relâchement."""
         while not self.audio.empty():          # jette le son d'avant l'appui
             self.audio.get_nowait()
-        rec = self.vosk.KaldiRecognizer(self.model, RATE, self.grammar)
+        recs = [self.vosk.KaldiRecognizer(self.model, RATE, g) for g in self.grammars]
         t0 = time.time()
         winsound.Beep(1200, 40)                # bip court : on écoute
         while key_down(self.vk):
             try:
-                rec.AcceptWaveform(self.audio.get(timeout=0.1))
+                data = self.audio.get(timeout=0.1)
+                for rec in recs:
+                    rec.AcceptWaveform(data)
             except queue.Empty:
                 pass
         time.sleep(0.15)                       # fin de la dernière syllabe
         while not self.audio.empty():
-            rec.AcceptWaveform(self.audio.get_nowait())
+            data = self.audio.get_nowait()
+            for rec in recs:
+                rec.AcceptWaveform(data)
         if time.time() - t0 < MIN_HOLD:
             return
-        heard = json.loads(rec.FinalResult()).get("text", "").replace("[unk]", "").strip()
-        self.on_text(heard)
+        self.on_text(*(json.loads(rec.FinalResult()).get("text", "") for rec in recs))

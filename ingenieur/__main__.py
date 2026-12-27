@@ -8,7 +8,7 @@ import argparse
 import sys
 import time
 
-from . import commands, gaps, pit, settings
+from . import commands, drivers, gaps, pit, settings
 from .engineer import FuelEngineer
 from .gaps import Gaps
 from .irsdk import IbtFile, LiveSdk
@@ -28,12 +28,42 @@ class Race:
         self.clock = 0.0
         self.last = None            # dernière image (pour répondre aux commandes vocales)
         self.session = {}           # réservoir, gommes (YAML de session)
+        self.listener = None        # push-to-talk (None : pas de commandes vocales)
+        self.driver_book = {}       # « où est tremblay » → [CarIdx], pour les pilotes de la séance
         self.send = None            # commandes d'arrêt vers iRacing (None en reprise)
 
-    def heard(self, text, lang):
+    def set_session(self, session):
+        """Nouvelles infos de séance; si les pilotes ont changé, met à jour les phrases reconnues."""
+        changed = session.get("cars") != self.session.get("cars")
+        self.session = session
+        if changed:
+            self.update_phrases()
+
+    def update_phrases(self):
+        if self.listener:
+            lang = self.listener.lang
+            self.driver_book = drivers.phrasebook(self.session.get("cars", {}), lang, self.listener.knows)
+            self.listener.set_phrases(commands.phrases(lang) + list(self.driver_book))
+
+    def understand(self, text, lang, second=""):
+        """(commande, nombre, pilotes visés ou None). second : avis du reconnaisseur limité aux commandes fixes."""
+        found = drivers.find(text, self.driver_book)
+        if found:
+            return None, None, found
+        # « position [unk] » : un pilote mal compris, surtout pas ma position
+        key, value = (None, None) if found is not None else commands.match(text.replace("[unk]", ""), lang)
+        if key is None and "[unk]" not in second:
+            key, value = commands.match(second, lang)
+        return key, value, found if key is None else None
+
+    def heard(self, text, lang, second=""):
         """Phrase reconnue au push-to-talk → réponse de l'ingénieur (ou réglage de l'arrêt au stand)."""
-        key, value = commands.match(text, lang)
+        key, value, found = self.understand(text, lang, second)
         self.voice.log(f"[toi] {text or '…'}")
+        if found is not None:
+            for reply, params in drivers.answer(found, self.last, self.session):
+                self.voice.say(reply, **params)
+            return
         if key is None:
             reply, params = "not_understood", {}
         elif key in ("gap_ahead", "gap_behind", "gaps", "driver_ahead", "driver_behind"):
@@ -74,7 +104,7 @@ def stamp(race):
 
 def run_replay(path, race, speed):
     ibt = IbtFile(path)
-    race.session = parse_session(ibt.session_info)
+    race.set_session(parse_session(ibt.session_info))
     tick = 1 / (ibt.layout.tick_rate or 60)
     print(f"Reprise : {path} ({len(ibt)} images, {len(ibt) * tick / 60:.0f} min)")
     for snap in ibt:
@@ -102,7 +132,7 @@ def run_live(race):
         if snap is not None:
             if sdk.layout.session_info_update != info_update:   # nouvelle session ou infos mises à jour
                 info_update = sdk.layout.session_info_update
-                race.session = parse_session(sdk.session_info())
+                race.set_session(parse_session(sdk.session_info()))
             race.step(snap)
 
 
@@ -110,8 +140,10 @@ def start_listener(race, a):
     """Push-to-talk : facultatif (vosk et sounddevice doivent être installés)."""
     try:
         from .listen import Listener
-        Listener(a.lang, commands.phrases(a.lang), lambda text: race.heard(text, a.lang),
-                 key=a.ptt, log=race.voice.log).start()
+        race.listener = Listener(a.lang, commands.phrases(a.lang), lambda *texts: race.heard(texts[0], a.lang, *texts[1:]),
+                                 key=a.ptt, log=race.voice.log)
+        race.update_phrases()
+        race.listener.start()
     except ImportError:
         print("Commandes vocales désactivées : installer vosk et sounddevice (pip install -r requirements.txt)")
     except Exception as e:   # micro absent, modèle introuvable…
