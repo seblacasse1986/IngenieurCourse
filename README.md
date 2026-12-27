@@ -10,7 +10,7 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
 - **Stratégie** (en course) : fenêtre d'arrêt selon l'essence, tour conseillé, pneus à changer ou à garder (rythme des tours, usure lue au stand, température de piste), piste qui se mouille ou qui sèche. iRacing ne donne pas les prévisions aux applications : dis « pluie dans vingt minutes » et l'arrêt est recalé sur la pluie. Annonce l'arrêt deux tours avant, puis au tour voulu, avec les litres à mettre (et une alerte si l'essence demandée dans iRacing ne suffit pas), la position à la sortie et le trafic devant et derrière. La prédiction suppose que les autres ne s'arrêtent pas.
 - **Force du peloton (SOF)** : annoncée au tour de formation, pour ta catégorie. Calculée à partir des iRating (iRacing ne la donne pas) : elle peut différer un peu du chiffre officiel.
 - **Incidents** : à chaque sortie de piste, perte de contrôle ou contact, dit la cause, les x ajoutés et ton total sur la limite de la course; avertit à 4 x ou moins de la disqualification ou d'une pénalité. En équipe, c'est le total de l'équipe.
-- **Rythme et pilotage** : annonce ton meilleur tour, et si tes temps s'améliorent ou se dégradent (3 derniers tours propres contre les 3 d'avant). Quand ça se dégrade, il dit où. Sur demande, les deux freinages où tu perds le plus et quoi changer : freiner plus tard ou plus tôt, moins fort mais plus longtemps, reprendre les gaz plus tôt, garder plus de vitesse. Il te compare à tes propres meilleurs passages. Les freinages sont numérotés depuis la ligne : ce ne sont pas les numéros officiels des virages. `python -m ingenieur.coach` reprend tes records dans tes télémétries.
+- **Rythme et pilotage** : annonce ton meilleur tour, et si tes temps s'améliorent ou se dégradent (3 derniers tours propres contre les 3 d'avant). Quand ça se dégrade, il dit où. Sur demande, les deux freinages où tu perds le plus et quoi changer : freiner plus tard ou plus tôt, moins fort mais plus longtemps, reprendre les gaz plus tôt, garder plus de vitesse. Il te compare à tes propres meilleurs passages. Le numéro du virage vient en premier (« Virage 5 : freine 10 mètres plus tard »). Après ton passage, il dit si le conseil a été suivi et quoi corriger, trois passages au plus. iRacing ne donne pas la place des virages : les numéros sont déduits de ta trajectoire et peuvent différer des numéros officiels sur certains circuits. `python -m ingenieur.coach` reprend tes records dans tes télémétries.
 - **Commandes vocales** : tiens la touche **E** (bip), pose ta question, relâche. L'application n'écoute que pendant l'appui : tu peux parler à tes amis avec une autre touche sans la déranger. Reconnaissance hors ligne (Vosk), limitée à la liste de commandes :
 
   | Commande | Français | English |
@@ -56,7 +56,7 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
 Python 3.12. Pour les commandes vocales : `pip install -r requirements.txt` (vosk, sounddevice). Les modèles de reconnaissance (~40 Mo par langue) et la voix française Piper (~85 Mo) se téléchargent au premier lancement.
 
 ```
-parametres.bat                           # double-clic : fenêtre de réglages (bouton Démarrer)
+parametres.bat                           # double-clic : fenêtre de réglages (Démarrer, liste des commandes vocales)
 lancer.bat                               # double-clic : en direct, pendant une session iRacing
 python -m ingenieur                      # pareil, en ligne de commande
 python -m ingenieur --lang en            # en anglais

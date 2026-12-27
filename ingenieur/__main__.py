@@ -25,6 +25,7 @@ class Race:
         self.spotter_on, self.fuel_on, self.gaps_on = spotter, fuel, gaps   # annonces automatiques (réglages)
         self.strategy_on, self.strategy = strategy, Strategy()
         self.pace_on, self.advice_on, self.coach = pace, advice, coach.Coach()
+        self.coach.auto = advice
         self.incidents_on, self.incidents = incidents_on, incidents.Incidents()
         self.sof_on, self.sof = sof_on, sof.FieldStrength()
         self.gaps = Gaps()
@@ -86,14 +87,16 @@ class Race:
                 self.voice.say(reply, **params)
             return
         elif key in ("advice_on", "advice_off"):
-            self.advice_on = key == "advice_on"
+            self.advice_on = self.coach.auto = key == "advice_on"
+            if key == "advice_off":
+                self.coach.follow = []
             try:
                 settings.save({**settings.load(), "coach": self.advice_on})   # gardé pour la prochaine fois
             except OSError:
                 pass
             reply, params = key, {}
         elif key in commands.COACH_COMMANDS:
-            for reply, params in self.coach.answer(key, self.voice.lang):
+            for reply, params in self.coach.answer(key, self.voice.lang, self.session):
                 self.voice.say(reply, **params)
             return
         elif key in commands.PIT_COMMANDS:
@@ -122,7 +125,8 @@ class Race:
             if self.strategy_on:
                 self.voice.say(key, **params)
         for key, params in self.coach.update(snap, self.session, self.voice.lang):
-            if self.advice_on if key.startswith("coach_") else self.pace_on:
+            # check_ : suite d'un conseil déjà donné, même demandé à la voix
+            if key.startswith("check_") or (self.advice_on if key.startswith("coach_") else self.pace_on):
                 self.voice.say(key, **params)
         for key, params in self.gaps.update(snap, self.session, self.voice.lang):
             if self.gaps_on:

@@ -757,8 +757,8 @@ class CoachTest(unittest.TestCase):
     def test_parse_my_car(self):
         info = ("DriverInfo:\n DriverCarIdx: 1\n Drivers:\n - CarIdx: 0\n   CarPath: mx5\n"
                 " - CarIdx: 1\n   CarPath: ferrari296gt3\n")
-        self.assertEqual(self.m.parse_session(info), {"car": "ferrari296gt3"})
-        self.assertEqual(self.m.parse_session(YAML), {"car": None})
+        self.assertEqual(self.m.parse_session(info), {"car": "ferrari296gt3", "num_turns": None})
+        self.assertEqual(self.m.parse_session(" TrackNumTurns: 14\n" + YAML), {"car": None, "num_turns": 14})
 
     def test_one_corner_found_and_measured(self):
         self.run_laps({})
@@ -773,16 +773,15 @@ class CoachTest(unittest.TestCase):
         c = self.new()
         c.records.folder = os.path.join(self.tmp.name, str(len(os.listdir(self.tmp.name))))
         self.run_laps({}, *[now] * 3, coach=c)
-        return c.answer("coach", "fr")
+        return c.answer("coach", "fr", self.session)
 
     def test_each_kind_of_advice(self):
         self.assertEqual(self.advice(), [("coach_good", {})])
         got = self.advice(gas=1115.0)
-        self.assertEqual(got[0][0], "coach_where")
-        self.assertEqual((got[0][1]["n"], got[0][1]["v"]), (1, 90))
-        self.assertEqual(got[1], ("coach_gas_earlier", {"m": 15}))
-        self.assertEqual(self.advice(brake=880.0)[1], ("coach_brake_later", {"m": 15}))       # 20 m : par étapes de 15 au plus
-        self.assertEqual(self.advice(slow=22.0)[1], ("coach_carry_speed", {"k": 5}))
+        self.assertEqual([k for k, _ in got], ["coach_tip"])
+        self.assertRegex(text("coach_tip", "fr", **got[0][1]), r"^Freinage 1 : remets les gaz 15 mètres plus tôt\. .+ à gagner$")
+        self.assertEqual(self.advice(brake=880.0)[0][1]["tip"], "freine 15 mètres plus tard")   # 20 m : par étapes de 15 au plus
+        self.assertEqual(self.advice(slow=22.0)[0][1]["tip"], "garde 5 kilomètres à l'heure de plus au milieu")
 
     def test_brake_softer_but_longer(self):
         """Zandvoort, premier freinage : 92 % pendant 3,8 s au tour 3, 74 % pendant 4,2 s au meilleur tour."""
@@ -797,7 +796,7 @@ class CoachTest(unittest.TestCase):
     def test_pace_getting_worse_then_better(self):
         said = self.run_laps(*[{}] * 4, *[{"gas": 1120.0}] * 4, *[{}] * 5)
         self.assertEqual([(n, k) for n, k, _ in said if k.startswith("pace")], [(6, "pace_worse"), (10, "pace_better")])
-        self.assertEqual([k for n, k, _ in said if n == 6], ["pace_worse", "coach_where", "coach_gas_earlier"])
+        self.assertEqual([k for n, k, _ in said if n == 6], ["pace_worse", "coach_tip", "check_no_tip"])
 
     def test_advice_switched_off_and_on_by_voice(self):
         from unittest import mock
@@ -814,13 +813,13 @@ class CoachTest(unittest.TestCase):
                 self.said.append(key)
 
         file = os.path.join(self.tmp.name, "settings.json")
-        events = [("pace_worse", {"d": "3 dixièmes"}), ("coach_where", {"n": 1, "v": 90, "d": "3 dixièmes"})]
+        events = [("pace_worse", {"d": "3 dixièmes"}), ("coach_tip", {"where": "Virage 1", "tip": "x", "d": "3 dixièmes"})]
         with mock.patch.object(settings, "path", lambda: file):
             race = Race(FakeVoice())
             race.coach.update = lambda *a: events
             snap = {"Lap": 1, "FuelLevel": 10.0}
             race.step(snap)
-            self.assertEqual(race.voice.said, ["pace_worse", "coach_where"])
+            self.assertEqual(race.voice.said, ["pace_worse", "coach_tip"])
             race.heard("coupe les conseils", "fr")
             race.step(snap)
             self.assertEqual(race.voice.said[2:], ["advice_off", "pace_worse"])       # le rythme reste annoncé
@@ -829,7 +828,7 @@ class CoachTest(unittest.TestCase):
             self.assertEqual(race.voice.said[-1], "coach_wait")                       # sur demande : toujours là
             race.heard("active les conseils", "fr")
             race.step(snap)
-            self.assertEqual(race.voice.said[-3:], ["advice_on", "pace_worse", "coach_where"])
+            self.assertEqual(race.voice.said[-3:], ["advice_on", "pace_worse", "coach_tip"])
             self.assertIs(settings.load()["coach"], True)
 
     def test_best_lap_announced(self):
@@ -852,15 +851,15 @@ class CoachTest(unittest.TestCase):
         self.run_laps({})
         c = self.new()
         self.run_laps(*[{"gas": 1120.0}] * 3, coach=c)
-        self.assertEqual(c.answer("coach", "fr")[1], ("coach_gas_earlier", {"m": 15}))     # contre mon record, pas contre moi
+        self.assertEqual(c.answer("coach", "fr", self.session)[0][1]["tip"], "remets les gaz 15 mètres plus tôt")     # contre mon record, pas contre moi
         wet = self.new()
         self.run_laps(*[{"gas": 1120.0, "TrackWetness": 6}] * 3, coach=wet)
-        self.assertEqual(wet.answer("coach", "fr"), [("coach_good", {})])
+        self.assertEqual(wet.answer("coach", "fr", self.session), [("coach_good", {})])
         mixed = self.new()
         self.run_laps({}, {"TrackWetness": 6}, coach=mixed)                                  # la pluie arrive : on repart à zéro
         self.assertEqual([n for n, _ in mixed.times], [2])
-        self.assertEqual(self.new().answer("coach", "fr"), [("coach_wait", {})])
-        self.assertEqual(self.new().answer("pace", "fr"), [("no_lap_time", {})])
+        self.assertEqual(self.new().answer("coach", "fr", self.session), [("coach_wait", {})])
+        self.assertEqual(self.new().answer("pace", "fr", self.session), [("no_lap_time", {})])
 
     def test_spoken_in_both_languages(self):
         t = self.m.tenths
@@ -869,11 +868,100 @@ class CoachTest(unittest.TestCase):
         self.run_laps({}, *[{"gas": 1120.0}] * 6)
         for lang in ("fr", "en"):
             for key in ("pace", "coach"):
-                for k, p in self.c.answer(key, lang):
+                for k, p in self.c.answer(key, lang, self.session):
                     text(k, lang, **p)
             for k in PHRASES:
-                if k.startswith("coach_"):
-                    text(k, lang, n=1, v=90, d="x", m=10, k=5)
+                if k.startswith(("coach_", "check_", "place_")):
+                    text(k, lang, n=1, d="x", m=10, k=5, where="Virage 1", tip="x")
+
+
+    # --- numéro de virage, puis commentaire après le passage ---
+    def test_turn_number_said_first(self):
+        session = {**self.session, "track": "essai", "num_turns": 3}
+        c = self.new()
+        self.run_laps({}, *[{"gas": 1120.0}] * 3, coach=c)
+        c.record["k"] = [0.01 if 60 <= i < 70 or 205 <= i < 215 or 300 <= i < 310 else 0.0 for i in range(400)]
+        for lang, start in (("fr", "Virage 2 : "), ("en", "Turn 2: ")):
+            (key, params), = c.answer("coach", lang, session)
+            self.assertTrue(text(key, lang, **params).startswith(start))
+
+    def follow(self, *after, asked=3):
+        """3 tours qui remettent les gaz 20 m trop tard, conseil demandé, puis les tours after; ce qui est dit ensuite."""
+        c, said, t = self.new(), [], 0.0
+        c.records.folder = os.path.join(self.tmp.name, "f%d" % len(os.listdir(self.tmp.name)))
+        for n, kw in enumerate(({}, *[{"gas": 1120.0}] * 3, *after, {}), 1):
+            frames, t = drive_lap(n, t, **kw)
+            for i, fr in enumerate(frames):
+                got = c.update(fr, self.session)
+                if n > 4:
+                    said += [(n, k, p) for k, p in got if k.startswith("check_")]
+                if n == 5 and i == 0:
+                    self.assertEqual(c.answer("coach", "fr", self.session)[0][0], "coach_tip")
+            if n == 4 + len(after):
+                break
+        return said
+
+    def test_advice_followed(self):
+        said = self.follow({}, {})
+        self.assertEqual([(n, k) for n, k, _ in said], [(5, "check_good")])      # une fois réussi, on n'en parle plus
+        self.assertEqual(said[0][2]["where"], "Freinage 1")
+
+    def test_advice_not_followed_says_what_to_fix_three_times_at_most(self):
+        said = self.follow(*[{"gas": 1120.0}] * 5)
+        self.assertEqual([(n, k) for n, k, _ in said], [(5, "check_no_tip"), (6, "check_no_tip"), (7, "check_no_tip")])
+        self.assertEqual(said[0][2]["tip"], "remets les gaz 15 mètres plus tôt")
+
+    def test_advice_partly_followed(self):
+        said = self.follow({"gas": 1111.0})
+        self.assertEqual((said[0][1], said[0][2]["tip"]), ("check_partly_tip", "remets les gaz 10 mètres plus tôt"))
+
+    def test_no_comment_in_the_pits_or_after_an_incident(self):
+        self.assertEqual(self.follow({"OnPitRoad": True}), [])
+        c, t = self.new(), 0.0
+        for n in range(1, 6):
+            frames, t = drive_lap(n, t, **({} if n == 1 else {"gas": 1120.0}))
+            for i, fr in enumerate(frames):
+                if n == 5 and fr["LapDistPct"] > 0.5:
+                    fr["PlayerCarMyIncidentCount"] = 1
+                for k, _ in c.update(fr, self.session):
+                    if n == 5:
+                        self.assertEqual(k, "check_spoiled")
+                if n == 5 and i == 0:
+                    c.answer("coach", "fr", self.session)
+        self.assertEqual(c.follow[0]["tries"], 1)
+
+    def test_too_late_to_hear_the_advice(self):
+        c, t, said = self.new(), 0.0, []
+        for n in range(1, 6):
+            frames, t = drive_lap(n, t, **({} if n == 1 else {"gas": 1120.0}))
+            asked = False
+            for fr in frames:
+                said += c.update(fr, self.session) if n == 5 else c.update(fr, self.session) and []
+                if n == 5 and not asked and fr["LapDistPct"] > 0.36:      # deux secondes avant le virage
+                    asked = c.answer("coach", "fr", self.session)
+        self.assertEqual(said, [])
+
+    def test_too_much_then_never_the_opposite(self):
+        base = {"peak": 0.9, "speed": 25.0, "gas": 500.0, "coast": 0.0}
+        before, best = {**base, "brake": 200.0, "time": 9.3}, {**base, "brake": 215.0, "time": 9.0}
+        now = {**base, "brake": 230.0, "time": 9.4}
+        self.assertEqual(self.m.judge("coach_brake_later", before, now, best), ("over", "coach_brake_earlier", {"m": 15}))
+        again = self.m.judge("coach_brake_earlier", {**now, "time": 9.3}, now, best)
+        self.assertEqual(again, ("no", "coach_brake_earlier", {"m": 15}))
+        self.assertEqual(self.m.judge("coach_brake_later", before, {**now, "time": 8.9}, best)[0], "good")
+        self.assertEqual(self.m.judge("coach_brake_later", before, {**now, "time": 11.0}, best)[0], "spoiled")
+
+
+class CommandListTest(unittest.TestCase):
+    def test_every_command_is_listed_once(self):
+        from ingenieur.commands import COMMANDS, GROUPS, cheat_sheet
+        listed = [k for _, keys in GROUPS for k in keys]
+        self.assertEqual(sorted(listed), sorted(COMMANDS))
+        for lang in ("fr", "en"):
+            said = [p for _, rows in cheat_sheet(lang) for _, ps in rows for p in ps]
+            self.assertFalse([p for p in said if "{" in p])
+        self.assertIn("rain in [2 to 60] minutes", said)
+        self.assertIn("where is [name]", said)
 
 
 class FieldStrengthTest(unittest.TestCase):

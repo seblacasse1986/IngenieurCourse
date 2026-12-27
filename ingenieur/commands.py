@@ -66,6 +66,26 @@ COMMANDS = {
     "dry_tires": {"fr": ["pneus secs"], "en": ["dry tires"]},
     "pit_status": {"fr": ["résumé de l'arrêt", "arrêt prévu"], "en": ["pit status", "pit plan"]},
 }
+# fenêtre « Commandes vocales » de gui.py : tout ce qu'on peut dire, par thème
+GROUPS = [
+    ("COURSE", {"position": "Ma position", "remaining": "Tours ou temps restants", "last_lap": "Dernier tour",
+                "best_lap": "Meilleur tour", "fuel": "Essence", "incidents": "Incidents et total de x",
+                "sof": "Force du peloton (SOF)", "radio": "Tester la radio"}),
+    ("AUTRES PILOTES", {"gaps": "Écarts devant et derrière", "gap_ahead": "Écart devant", "gap_behind": "Écart derrière",
+                        "driver_ahead": "Pilote devant", "driver_behind": "Pilote derrière"}),
+    ("PILOTAGE", {"coach": "Où je perds du temps, quoi changer", "pace": "Mon rythme",
+                  "advice_on": "Activer les conseils", "advice_off": "Couper les conseils"}),
+    ("STRATÉGIE", {"strategy": "Tour d'arrêt", "pit_exit": "Où je ressors des stands", "tire_advice": "Conseil pneus",
+                   "weather": "Météo", "rain_in": "Annoncer la pluie", "rain_cancel": "Annuler la pluie",
+                   "service_together": "Essence et pneus en même temps", "service_split": "Essence, puis pneus"}),
+    ("ARRÊT AUX STANDS", {"tires_all": "Quatre pneus", "tires_left": "Pneus gauches", "tires_right": "Pneus droits",
+                          "tires_front": "Pneus avant", "tires_rear": "Pneus arrière", "tires_none": "Aucun pneu",
+                          "wet_tires": "Pneus pluie", "dry_tires": "Pneus secs", "pressure_up": "Monter la pression (psi)",
+                          "pressure_down": "Baisser la pression (psi)", "fuel_fill": "Faire le plein",
+                          "fuel_finish": "Essence pour finir", "fuel_add": "Ajouter de l'essence", "fuel_none": "Pas d'essence",
+                          "repair": "Réparation rapide", "no_repair": "Pas de réparation rapide", "windshield": "Pare-brise",
+                          "clear_stop": "Annuler l'arrêt", "pit_status": "Résumé de l'arrêt"}),
+]
 PIT_COMMANDS = {k for k in COMMANDS if k.startswith(("tires_", "pressure_", "fuel_", "wet_", "dry_"))
                 or k in ("repair", "no_repair", "windshield", "clear_stop", "pit_status")}
 COACH_COMMANDS = {"pace", "coach"}
@@ -98,6 +118,20 @@ def phrasebook(lang):
                 for v in SLOTS[slot]:
                     book[p.replace(slot, NUMBERS[lang][v])] = (key, v)
     return book
+
+
+def cheat_sheet(lang):
+    """[(thème, [(à quoi ça sert, [phrases à dire])])], pour l'affichage : {n} devient [1 à 5]."""
+    from .drivers import BY_NAME, BY_NUMBER
+    def show(p):
+        for slot, values in SLOTS.items():
+            p = p.replace(slot, f"[{min(values)} {'à' if lang == 'fr' else 'to'} {max(values)}]")
+        return p
+    out = [(title, [(label, [show(p) for p in COMMANDS[key][lang]]) for key, label in keys.items()]) for title, keys in GROUPS]
+    name, number = ("[nom]", "[numéro]") if lang == "fr" else ("[name]", "[number]")
+    out[1][1].extend([("Un pilote, par son nom", [p.format(name) for p in BY_NAME[lang]]),
+                      ("Un pilote, par son numéro", [p.format(number) for p in BY_NUMBER[lang]])])
+    return out
 
 
 def phrases(lang):

@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from . import settings
+from .commands import cheat_sheet
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BG, FG, MUTED, ACCENT = "#f6f6f4", "#1d1d1b", "#77776f", "#c8102e"
@@ -49,6 +50,8 @@ class SettingsWindow:
         self.volume = tk.IntVar(value=cfg["volume"])
         self.rate = tk.IntVar(value=cfg["rate"])
         self.status = tk.StringVar()
+        self.commands_window = None
+        self.lang.trace_add("write", lambda *_: self.commands_window and self.show_commands())
 
         f = ttk.Frame(root)
         f.pack(fill="both")
@@ -69,7 +72,10 @@ class SettingsWindow:
         self.key_hint = ttk.Label(f, text="Touche (cliquer pour changer)", style="Muted.TLabel")
         self.key_hint.grid(row=r, column=1, sticky="e", padx=8)
 
-        r = self.section(f, r + 1, "ANNONCES")
+        ttk.Button(f, text="Voir toutes les commandes vocales", command=self.show_commands).grid(
+            row=r + 1, column=0, columnspan=3, sticky="w", pady=(8, 0))
+
+        r = self.section(f, r + 2, "ANNONCES")
         ttk.Checkbutton(f, text="Spotter (voitures à gauche et à droite)", variable=self.spotter).grid(
             row=r, column=0, columnspan=3, sticky="w")
         ttk.Checkbutton(f, text="Essence (tours restants)", variable=self.fuel).grid(
@@ -117,6 +123,39 @@ class SettingsWindow:
                 "coach": self.coach.get(), "incidents": self.incidents.get(),
                 "sof": self.sof.get(),
                 "volume": int(self.volume.get()), "rate": int(self.rate.get())}
+
+    def show_commands(self):
+        """Tout ce qu'on peut dire, dans la langue choisie; suit le changement de langue."""
+        if self.commands_window:
+            self.close_commands()
+        w = self.commands_window = tk.Toplevel(self.root, bg=BG)
+        w.title("Ingénieur de course — Commandes vocales")
+        w.geometry(f"760x{min(720, w.winfo_screenheight() - 120)}")
+        w.minsize(560, 300)
+        w.protocol("WM_DELETE_WINDOW", self.close_commands)
+        w.bind("<Escape>", lambda e: self.close_commands())
+        ttk.Label(w, text="Commandes vocales", style="Title.TLabel").pack(anchor="w", padx=24, pady=(18, 2))
+        ttk.Label(w, text=f"Garde {self.ptt.get()} enfoncé, dis une des phrases, puis relâche.",
+                  style="Muted.TLabel").pack(anchor="w", padx=24, pady=(0, 10))
+        bar = ttk.Scrollbar(w)
+        bar.pack(side="right", fill="y")
+        t = tk.Text(w, bg=BG, fg=FG, font=FONT, relief="flat", highlightthickness=0, wrap="word", padx=24, pady=4,
+                    cursor="arrow", tabs=(270,), yscrollcommand=bar.set)
+        t.pack(side="left", fill="both", expand=True)
+        bar.configure(command=t.yview)
+        t.tag_configure("title", font=("Segoe UI Semibold", 10), foreground=MUTED, spacing1=16, spacing3=6)
+        t.tag_configure("row", lmargin2=270, spacing1=3, spacing3=3)
+        t.tag_configure("label", foreground=MUTED)
+        for title, rows in cheat_sheet(self.lang.get()):
+            t.insert("end", title + "\n", "title")
+            for label, said in rows:
+                t.insert("end", label + "\t", ("row", "label"), "  ·  ".join(said) + "\n", "row")
+        t.configure(state="disabled")
+        self.commands_text = t
+
+    def close_commands(self):
+        self.commands_window.destroy()
+        self.commands_window = None
 
     def capture_key(self):
         self.key_hint.configure(text="Appuie sur une lettre ou un chiffre…")
