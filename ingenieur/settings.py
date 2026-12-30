@@ -3,6 +3,8 @@ import json
 import os
 import tempfile
 
+from .radar import AUTO
+
 DEFAULTS = {
     "lang": "fr",           # fr | en
     "ptt": "E",             # touche du push-to-talk (lettre ou chiffre)
@@ -15,6 +17,10 @@ DEFAULTS = {
     "coach": True,          # conseils de pilotage automatiques (sur demande, ils marchent toujours)
     "incidents": True,      # sorties de piste, contacts et total de x
     "sof": True,            # force du peloton avant le départ
+    "radar": False,         # radar des voitures proches, par-dessus le jeu
+    "radar_size": 240,      # pixels, 160-400
+    "radar_x": AUTO,        # coin haut gauche à l'écran (AUTO : en bas au centre)
+    "radar_y": AUTO,
     "volume": 100,          # 0-100
     "rate": 2,              # vitesse de la voix, -10 à 10
 }
@@ -39,6 +45,7 @@ def clean(data):
     out["lang"] = out["lang"] if out["lang"] in ("fr", "en") else "fr"
     out["ptt"] = out["ptt"].upper() if len(out["ptt"]) == 1 and out["ptt"].isalnum() else "E"
     out["volume"] = max(0, min(100, out["volume"]))
+    out["radar_size"] = max(160, min(400, out["radar_size"]))
     out["rate"] = max(-10, min(10, out["rate"]))
     return out
 

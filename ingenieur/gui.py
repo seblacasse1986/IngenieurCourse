@@ -4,7 +4,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
-from . import settings
+from . import radar, settings
 from .commands import cheat_sheet
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -47,6 +47,10 @@ class SettingsWindow:
         self.coach = tk.BooleanVar(value=cfg["coach"])
         self.incidents = tk.BooleanVar(value=cfg["incidents"])
         self.sof = tk.BooleanVar(value=cfg["sof"])
+        self.radar = tk.BooleanVar(value=cfg["radar"])
+        self.radar_size = tk.IntVar(value=cfg["radar_size"])
+        self.radar_xy = cfg["radar_x"], cfg["radar_y"]
+        self.radar_window = None
         self.volume = tk.IntVar(value=cfg["volume"])
         self.rate = tk.IntVar(value=cfg["rate"])
         self.status = tk.StringVar()
@@ -93,7 +97,15 @@ class SettingsWindow:
         ttk.Checkbutton(f, text="Force du peloton (SOF) avant le départ", variable=self.sof).grid(
             row=r + 7, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
-        r = self.section(f, r + 8, "VOIX")
+        r = self.section(f, r + 8, "RADAR")
+        ttk.Checkbutton(f, text="Afficher le radar (voitures proches)", variable=self.radar).grid(
+            row=r, column=0, columnspan=2, sticky="w")
+        self.radar_btn = ttk.Button(f, text="Placer", command=self.place_radar)
+        self.radar_btn.grid(row=r, column=2, sticky="e")
+        r = self.slider(f, r + 1, "Taille", self.radar_size, 160, 400)
+        self.radar_size.trace_add("write", lambda *_: self.radar_window and self.preview_radar())
+
+        r = self.section(f, r, "VOIX")
         r = self.slider(f, r, "Volume", self.volume, 0, 100)
         r = self.slider(f, r, "Vitesse", self.rate, -10, 10)
 
@@ -122,7 +134,44 @@ class SettingsWindow:
                 "strategy": self.strategy.get(), "pace": self.pace.get(),
                 "coach": self.coach.get(), "incidents": self.incidents.get(),
                 "sof": self.sof.get(),
+                "radar": self.radar.get(), "radar_size": int(self.radar_size.get()),
+                "radar_x": self.radar_xy[0], "radar_y": self.radar_xy[1],
                 "volume": int(self.volume.get()), "rate": int(self.rate.get())}
+
+    def place_radar(self):
+        """Montre un aperçu à glisser à la souris; un deuxième clic sur le bouton garde la place."""
+        if self.radar_window:
+            self.close_radar()
+            self.status.set("Place du radar choisie. Clique sur Enregistrer ou Démarrer pour la garder.")
+        else:
+            self.preview_radar()
+            self.radar_btn.configure(text="Terminé")
+            self.status.set("Glisse le radar où tu veux, puis clique sur Terminé.")
+
+    def close_radar(self):
+        self.radar_window.destroy()
+        self.radar_window = None
+        self.radar_btn.configure(text="Placer")
+
+    def preview_radar(self):
+        if self.radar_window:
+            self.radar_window.destroy()
+        size = int(self.radar_size.get())
+        w = self.radar_window = tk.Toplevel(self.root)
+        canvas = radar.dress(w, size, *self.radar_xy)
+        canvas.configure(cursor="fleur")
+        radar.draw(canvas, radar.SAMPLE, size)
+        grab = {}
+
+        def press(e):
+            grab["at"] = e.x_root - w.winfo_x(), e.y_root - w.winfo_y()
+
+        def move(e):
+            if grab:
+                self.radar_xy = e.x_root - grab["at"][0], e.y_root - grab["at"][1]
+                w.geometry("+{}+{}".format(*self.radar_xy))
+        canvas.bind("<Button-1>", press)
+        canvas.bind("<B1-Motion>", move)
 
     def show_commands(self):
         """Tout ce qu'on peut dire, dans la langue choisie; suit le changement de langue."""

@@ -8,7 +8,7 @@ import argparse
 import sys
 import time
 
-from . import coach, commands, drivers, gaps, incidents, pit, pitlane, settings, single, sof
+from . import coach, commands, drivers, gaps, incidents, pit, pitlane, radar, settings, single, sof
 from .engineer import FuelEngineer
 from .gaps import Gaps
 from .irsdk import IbtFile, LiveSdk
@@ -28,6 +28,7 @@ class Race:
         self.coach.auto = advice
         self.incidents_on, self.incidents = incidents_on, incidents.Incidents()
         self.sof_on, self.sof = sof_on, sof.FieldStrength()
+        self.radar, self.overlay = radar.Radar(), None   # overlay : fenêtre du radar (None : désactivé)
         self.gaps = Gaps()
         self.spotter = Spotter()
         self.fuel = FuelEngineer()
@@ -112,6 +113,8 @@ class Race:
                                        snap.get("Speed", 0.0), snap.get("OnPitRoad", False)):
             if self.spotter_on:
                 self.voice.say_now(key)
+        if self.overlay:
+            self.overlay.show(self.radar.update(snap, self.session))
         for key, params in self.sof.update(snap, self.session):
             if self.sof_on:
                 self.voice.say(key, **params)
@@ -220,10 +223,16 @@ def main(argv=None):
         voice.prerender()
     if cfg["voice_commands"] and not a.no_ptt:
         start_listener(race, a)
+    if cfg["radar"] and not a.replay:   # les .ibt n'ont que notre voiture
+        race.overlay = radar.Overlay(cfg["radar_size"], cfg["radar_x"], cfg["radar_y"], log=print)
+        race.overlay.start()
     try:
         run_replay(a.replay, race, a.speed) if a.replay else run_live(race)
     except KeyboardInterrupt:
         pass
+    finally:
+        if race.overlay:
+            race.overlay.close()
     return 0
 
 

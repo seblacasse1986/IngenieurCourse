@@ -1204,6 +1204,77 @@ class DriversTest(unittest.TestCase):
         self.assertEqual(race.voice.said[-1], "Pas compris le pilote, donne-moi son numéro")
 
 
+class RadarTest(unittest.TestCase):
+    session = {"track_len": 5000.0, "cars": {0: {}, 1: {}, 2: {}, 3: {}}}
+
+    def snap(self, *meters, side=LR_CLEAR, me=0.5, **kw):
+        """Ma voiture (0) à me (fraction du tour), les autres à tant de mètres devant."""
+        pct = [me] + [(me + m / 5000) % 1 for m in meters]
+        return {"PlayerCarIdx": 0, "CarIdxLapDistPct": pct, "IsOnTrack": True, "OnPitRoad": False,
+                "CarLeftRight": side, "CarIdxOnPitRoad": [False] * len(pct), **kw}
+
+    def view(self, radar, snap):
+        v = radar.update(snap, self.session)
+        return v and (v["left"], v["right"], [(c, round(d, 1)) for c, d in v["cars"]])
+
+    def test_distance_and_range(self):
+        from ingenieur.radar import Radar
+        self.assertEqual(self.view(Radar(), self.snap(12, -9, 60)), (False, False, [(0, 12.0), (0, -9.0)]))
+        self.assertIsNone(self.view(Radar(), self.snap(60, -200)))                     # personne de proche : caché
+
+    def test_across_the_line(self):
+        from ingenieur.radar import Radar
+        self.assertEqual(self.view(Radar(), self.snap(10, me=0.999))[2], [(0, 10.0)])
+        self.assertEqual(self.view(Radar(), self.snap(-10, me=0.001))[2], [(0, -10.0)])
+
+    def test_hidden(self):
+        from ingenieur.radar import Radar
+        self.assertIsNone(self.view(Radar(), self.snap(5, OnPitRoad=True)))
+        self.assertIsNone(self.view(Radar(), self.snap(5, IsOnTrack=False)))
+        self.assertIsNone(self.view(Radar(), self.snap(5, CarIdxOnPitRoad=[False, True])))   # elle est aux stands
+        gone = self.snap(5)
+        gone["CarIdxLapDistPct"][1] = -1.0
+        self.assertIsNone(self.view(Radar(), gone))
+        self.assertIsNone(Radar().update(self.snap(5), {}))                            # longueur du circuit inconnue
+        self.assertIsNone(Radar().update({"IsOnTrack": True}, self.session))
+
+    def test_nearest_car_goes_to_the_side(self):
+        from ingenieur.radar import Radar
+        self.assertEqual(self.view(Radar(), self.snap(7, -2, side=LR_LEFT)), (True, False, [(0, 7.0), (-1, -2.0)]))
+        self.assertEqual(self.view(Radar(), self.snap(-2, 3, side=LR_TWO_RIGHT))[2], [(1, -2.0), (2, 3.0)])
+
+    def test_cars_keep_their_side(self):
+        from ingenieur.radar import Radar
+        r = Radar()
+        self.view(r, self.snap(12, -4, side=LR_RIGHT))
+        self.assertEqual(self.view(r, self.snap(1, -2, side=LR_BOTH))[2], [(-1, 1.0), (1, -2.0)])
+        self.assertEqual(self.view(r, self.snap(2, -3, side=LR_LEFT))[2], [(-1, 2.0), (0, -3.0)])
+        self.assertEqual(self.view(r, self.snap(2, -3))[2], [(0, 2.0), (0, -3.0)])
+
+    def test_side_without_known_car(self):
+        """CarLeftRight fait foi : le côté s'allume même si aucune voiture n'est trouvée à cette distance."""
+        from ingenieur.radar import Radar
+        self.assertEqual(self.view(Radar(), self.snap(15, side=LR_LEFT)), (True, False, [(0, 15.0)]))
+
+    def test_race_feeds_the_overlay_only_when_enabled(self):
+        from unittest import mock
+        from ingenieur.__main__ import Race
+        race = Race(mock.Mock(lang="fr"))
+        for role in ("sof", "incidents", "fuel", "strategy", "coach", "gaps"):          # pas l'objet du test
+            setattr(race, role, mock.Mock(**{"update.return_value": []}))
+        race.session = self.session
+        race.step(self.snap(5))
+        race.overlay = mock.Mock()
+        race.step(self.snap(5))
+        self.assertEqual(len(race.overlay.show.call_args[0][0]["cars"]), 1)
+
+    def test_settings(self):
+        from ingenieur.settings import DEFAULTS, clean
+        self.assertIs(DEFAULTS["radar"], False)
+        got = clean({"radar": True, "radar_size": 9999, "radar_x": -1500})             # écran de gauche : x négatif
+        self.assertEqual((got["radar"], got["radar_size"], got["radar_x"]), (True, 400, -1500))
+
+
 class PhrasesTest(unittest.TestCase):
     def test_every_phrase_in_both_languages(self):
         for key, langs in PHRASES.items():
