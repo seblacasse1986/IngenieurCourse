@@ -454,6 +454,57 @@ class GapsTest(unittest.TestCase):
         self.assertEqual(g.answer("gaps", snap, self.session, "fr"), [("gap_no_position", {})])
         self.assertEqual(g.answer("gaps", None, self.session, "fr"), [("no_data", {})])
 
+    def ask(self, key, *cars, lang="fr", **kw):
+        """Moi (1) au tour 5, à mi-tour, 90 s au tour. cars : (CarIdx, tours et fraction, position, catégorie)."""
+        snap = {"PlayerCarIdx": 1, "SessionNum": 1, "LapLastLapTime": 91.5, "CarIdxLap": [-1] * 5, "CarIdxLapDistPct": [-1.0] * 5,
+                "CarIdxEstTime": [0.0] * 5, "CarIdxClassPosition": [0] * 5, "CarIdxClass": [5] * 5,
+                "CarIdxOnPitRoad": [False] * 5, "CarIdxBestLapTime": [90.0, 91.0, 92.0, 93.0, 94.0]}
+        names = {0: "Al Martin", 1: "Moi", 2: "Bob Tremblay", 3: "Luc Roy", 4: "Zoe Proto"}
+        session = {**self.session, "drivers": names, "cars": dict.fromkeys(names, {}), "class_est": {0: 91.5, 1: 91.5, 2: 91.5, 3: 91.5, 4: 80.0}}
+        for i, where, pos, cls in ((1, 5.5, 3, 5), *cars):
+            snap["CarIdxLap"][i], snap["CarIdxLapDistPct"][i] = int(where), where % 1
+            snap["CarIdxEstTime"][i], snap["CarIdxClassPosition"][i] = where % 1 * session["class_est"][i], pos
+            snap["CarIdxClass"][i] = cls
+        snap.update(kw)
+        return [text(k, lang, **p) for k, p in self.gaps.Gaps().answer(key, snap, session, lang)]
+
+    def test_same_car_on_track_and_in_standings(self):
+        self.assertEqual(self.ask("gap_ahead", (0, 5.52, 2, 5)), ["Devant, Martin à 1,8 secondes"])
+        self.assertEqual(self.ask("gap_behind", (2, 5.48, 4, 5)), ["Derrière, Tremblay à 1,8 secondes"])
+
+    def test_car_on_track_then_the_one_in_standings(self):
+        lapped = (3, 4.51, 9, 5)
+        self.assertEqual(self.ask("gap_ahead", (0, 5.7, 2, 5), lapped),
+                         ["Sur la piste, devant, Roy à 0,9 secondes", "Au classement, devant, Martin à 18,3 secondes"])
+        self.assertEqual(self.ask("gap_behind", (2, 5.3, 4, 5), (0, 6.49, 1, 5), lang="en"),
+                         ["On track, behind, Martin, 0.9 seconds", "In the standings, behind, Tremblay, 18.3 seconds"])
+        self.assertEqual(self.ask("gap_ahead", lapped, CarIdxClassPosition=[0, 1, 0, 9, 0]),
+                         ["Sur la piste, devant, Roy à 0,9 secondes", "Au classement, tu es en tête"])
+
+    def test_same_driver_but_a_lap_ahead(self):
+        self.assertEqual(self.ask("gap_ahead", (0, 6.51, 2, 5)),
+                         ["Sur la piste, devant, Martin à 0,9 secondes", "Au classement, devant, Martin à 92,4 secondes"])
+
+    def test_other_class_on_track(self):
+        self.assertEqual(self.ask("gap_ahead", (0, 5.6, 2, 5), (4, 6.52, 1, 7))[0], "Sur la piste, devant, Proto à 1,8 secondes")
+
+    def test_track_order_across_the_line_and_pits(self):
+        me = {"CarIdxLapDistPct": [0.01, 0.99, -1.0, -1.0, -1.0], "CarIdxEstTime": [0.9, 90.6, 0, 0, 0], "CarIdxLap": [6, 5, -1, -1, -1]}
+        self.assertEqual(self.ask("gap_ahead", (0, 6.01, 2, 5), **me), ["Devant, Martin à 1,8 secondes"])
+        self.assertEqual(self.ask("gap_ahead", (0, 5.6, 2, 5), (3, 4.51, 9, 5), CarIdxOnPitRoad=[False, False, False, True, False]),
+                         ["Devant, Martin à 9,1 secondes"])
+
+    def test_just_overtaken_car_is_behind(self):
+        """iRacing ne refait le classement qu'à la ligne : Martin y est encore devant moi."""
+        self.assertEqual(self.ask("gap_ahead", (0, 5.49, 2, 5), (2, 5.6, 1, 5)), ["Devant, Tremblay à 9,1 secondes"])
+        self.assertEqual(self.ask("gap_behind", (0, 5.49, 2, 5), (2, 5.6, 1, 5)), ["Derrière, Martin à 0,9 secondes"])
+
+    def test_practice_gives_track_then_best_lap(self):
+        self.assertEqual(self.ask("gap_ahead", (0, 2.52, 2, 5), SessionNum=0),
+                         ["Sur la piste, devant, Martin à 1,8 secondes",
+                          "Au classement, devant, Martin, plus rapide de 1 secondes au meilleur tour"])
+        self.assertEqual(self.ask("gap_ahead", (0, 2.52, 0, 5), CarIdxClassPosition=[0] * 5), ["Sur la piste, devant, Martin à 1,8 secondes"])
+
     def test_pit_stop_resets_trend(self):
         g = self.gaps.Gaps()
         g.update(race_snap(1, 2.0, 1.4), self.session)

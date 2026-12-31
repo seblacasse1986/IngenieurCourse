@@ -18,7 +18,7 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
   |---|---|---|
   | Essence | combien d'essence · essence · niveau d'essence · carburant | how much fuel · fuel · fuel status |
   | Position | position · ma position · quelle position | position · my position · what position |
-  | Écarts | écart devant · écart derrière · écarts (les deux) | gap ahead · gap behind · gaps |
+  | Écarts : voiture la plus proche sur la piste, puis celle du classement si ce n'est pas la même | écart devant · écart derrière · écarts (les deux) | gap ahead · gap behind · gaps |
   | Pilote devant / derrière (iRating, licence, SR) | qui est devant · info devant · pilote devant · qui est derrière · info derrière · pilote derrière | who is ahead · who is in front · driver ahead · who is behind · driver behind |
   | Position d'un pilote | position de Tremblay · où est Tremblay · position du 42 · où est le 42 · où est le numéro 42 | position of Smith · where is Smith · where is number 42 · where is car 42 |
   | Stratégie d'arrêt | stratégie · quand je m'arrête · quel tour pour l'arrêt | strategy · when do I pit · when should I box |

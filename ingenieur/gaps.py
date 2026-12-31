@@ -6,11 +6,15 @@ CarIdxEstTime est le temps estimé pour aller de la ligne jusqu'à la position d
 reste juste quand l'un a passé la ligne et pas l'autre. La tendance compare les écarts relevés à chaque
 passage de ma ligne (au plus les 3 derniers tours). Hors course (essais, qualif), l'écart est celui des
 meilleurs tours.
+
+« Écart devant / derrière » donne d'abord la voiture la plus proche sur la piste, toutes catégories (retardataires
+compris), puis celle du classement si ce n'est pas la même.
 """
 import re
 from collections import deque
 
 from .pit import num
+from .voice import text
 
 TREND_LAPS = 3        # tendance sur les 3 derniers tours au plus
 STABLE = 0.05         # s/tour : en dessous, l'écart est stable
@@ -22,8 +26,9 @@ ALERT_EVERY = 2       # tours entre deux annonces automatiques du même côté
 
 def parse_session(info):
     """Noms des pilotes {CarIdx: nom}, fiches {CarIdx: {irating, lic, sr}}, types de séance {SessionNum: type},
-    voitures en piste {CarIdx: {name, number}} (sans voiture de sécurité ni spectateurs), temps au tour estimé."""
-    drivers, profiles, cars = {}, {}, {}
+    voitures en piste {CarIdx: {name, number}} (sans voiture de sécurité ni spectateurs), temps au tour estimé (le mien,
+    et celui de la catégorie de chacun)."""
+    drivers, profiles, cars, class_est = {}, {}, {}, {}
     for block in re.split(r"\n\s*- CarIdx:", info)[1:]:
         idx = re.match(r"\s*(\d+)", block)
         name = re.search(r"\n\s*UserName:\s*([^\n]*)", block)
@@ -34,6 +39,9 @@ def parse_session(info):
         number = re.search(r"\n\s*CarNumber:\s*\"?([^\"\n]*)", block)
         if not re.search(r"\n\s*(?:CarIsPaceCar|IsSpectator):\s*1", block):
             cars[i] = {"name": drivers[i], "number": number[1].strip() if number else ""}
+        lap = re.search(r"\n\s*CarClassEstLapTime:\s*([\d.]+)", block)
+        if lap and float(lap[1]) > 0:
+            class_est[i] = float(lap[1])
         ir = re.search(r"\n\s*IRating:\s*(\d+)", block)
         lic = re.search(r"\n\s*LicString:\s*([A-Z]+)\s+([\d.]+)", block)
         profiles[i] = {"irating": int(ir[1]) if ir else 0,
@@ -41,7 +49,8 @@ def parse_session(info):
     types = {int(n): t.strip().strip('"') for n, t in
              re.findall(r"SessionNum:\s*(\d+)\s*\n(?:\s+\w+:[^\n]*\n)*?\s+SessionType:\s*([^\n]+)", info)}
     est = re.search(r"DriverCarEstLapTime:\s*([\d.]+)", info)
-    return {"drivers": drivers, "profiles": profiles, "cars": cars, "session_types": types, "est_lap": float(est[1]) if est else None}
+    return {"drivers": drivers, "profiles": profiles, "cars": cars, "session_types": types, "class_est": class_est,
+            "est_lap": float(est[1]) if est else None}
 
 
 def short_name(full):
@@ -63,7 +72,7 @@ def neighbours(snap):
     if me is None or not pos or pos[me] <= 0:
         return None, None, False
     p, c = pos[me], cls[me]
-    find = lambda q: next((i for i, v in enumerate(pos) if v == q and cls[i] == c and i != me), None)
+    find = lambda q: next((i for i, v in enumerate(pos) if v == q > 0 and cls[i] == c and i != me), None)
     return find(p - 1), find(p + 1), True
 
 
@@ -79,6 +88,61 @@ def relative(snap, idx, ref):
     if laps[idx] < 0 or laps[me] < 0:
         return None
     return (laps[idx] - laps[me]) * ref + (est[idx] - est[me])
+
+
+def on_track(snap, session):
+    """{"ahead", "behind" : (CarIdx, secondes)} : voiture la plus proche sur la piste de chaque côté, à moins d'un
+    demi-tour, toutes catégories; None s'il n'y en a pas."""
+    out = {"ahead": None, "behind": None}
+    me, pct = snap.get("PlayerCarIdx"), snap.get("CarIdxLapDistPct")
+    if me is None or not pct or pct[me] < 0:
+        return out
+    road = snap.get("CarIdxOnPitRoad") or [False] * len(pct)
+    near = {"ahead": [], "behind": []}
+    for i in session.get("cars") or range(len(pct)):
+        if i == me or i >= len(pct) or pct[i] < 0 or road[i]:
+            continue
+        d = (pct[i] - pct[me] + 0.5) % 1 - 0.5          # juste aussi de part et d'autre de la ligne
+        near["ahead" if d > 0 else "behind"].append((abs(d), i))
+    for side, cars in near.items():
+        if cars:
+            d, i = min(cars)
+            out[side] = i, track_time(snap, session, i, d)
+    return out
+
+
+def track_time(snap, session, idx, part):
+    """Secondes entre idx et moi, séparés d'une fraction part du tour. Le temps estimé d'une autre catégorie
+    est ramené au mien; sans cette donnée, part × temps au tour."""
+    me, est, laps = snap["PlayerCarIdx"], snap.get("CarIdxEstTime"), session.get("class_est", {})
+    cls = snap.get("CarIdxClass") or [0] * (max(me, idx) + 1)
+    ref = laps.get(me) or session.get("est_lap") or lap_ref(snap, session)
+    scale = 1.0 if cls[idx] == cls[me] else ref / laps[idx] if idx in laps and me in laps else None
+    if not est or scale is None:
+        return part * ref
+    return abs((est[idx] * scale - est[me] + ref / 2) % ref - ref / 2)
+
+
+def standings(snap, session):
+    """neighbours(), mais à jour pendant le tour : iRacing ne refait le classement qu'à la ligne, et une voiture
+    que je viens de dépasser y resterait devant moi."""
+    ahead, behind, ranked = neighbours(snap)
+    pct, laps, me = snap.get("CarIdxLapDistPct"), snap.get("CarIdxLap"), snap.get("PlayerCarIdx")
+    if not ranked or not pct or not is_race(snap, session) or snap.get("SessionState", 4) != 4 or pct[me] < 0:
+        return ahead, behind, ranked
+    pos = snap.get("CarIdxClassPosition") or snap.get("CarIdxPosition")
+    cls = snap.get("CarIdxClass") or [0] * len(pos)
+    there = lambda i: laps[i] >= 0 and pct[i] >= 0
+    gone = lambda i: laps[i] + pct[i] - laps[me] - pct[me]
+    others = [i for i in range(len(pos)) if i != me and pos[i] > 0 and cls[i] == cls[me] and there(i)]
+    front = min((i for i in others if gone(i) > 0), key=gone, default=None)
+    back = max((i for i in others if gone(i) <= 0), key=gone, default=None)
+    # une voiture au garage n'a plus de place sur la piste : on garde alors le classement d'iRacing
+    if front is None and ahead is not None and not there(ahead):
+        front = ahead
+    if back is None and behind is not None and not there(behind):
+        back = behind
+    return front, back, ranked
 
 
 class Gaps:
@@ -158,32 +222,46 @@ class Gaps:
         """Commande vocale (gap_ahead, gap_behind, gaps, driver_ahead, driver_behind) → liste de (phrase, paramètres)."""
         if snap is None or "CarIdxLap" not in snap:
             return [("no_data", {})]
-        ahead, behind, ranked = neighbours(snap)
-        if not ranked:
-            return [("gap_no_position", {})]
         if key in ("driver_ahead", "driver_behind"):
+            ahead, behind, ranked = neighbours(snap)
+            if not ranked:
+                return [("gap_no_position", {})]
             side, idx = ("ahead", ahead) if key == "driver_ahead" else ("behind", behind)
             if idx is None:
                 return [("gap_leader" if side == "ahead" else "gap_last", {})]
             return [self.profile(side, idx, session, lang)]
         sides = {"gap_ahead": ["ahead"], "gap_behind": ["behind"], "gaps": ["ahead", "behind"]}[key]
-        out = []
+        ahead, behind, ranked = standings(snap, session)
+        near, out = on_track(snap, session), []
+        if not ranked and not any(near[side] for side in sides):
+            return [("gap_no_position", {})]
         for side in sides:
             idx = ahead if side == "ahead" else behind
-            if idx is None:
-                out.append(("gap_leader" if side == "ahead" else "gap_last", {}))
-            elif is_race(snap, session):
-                rel = relative(snap, idx, lap_ref(snap, session))
-                if rel is None:
-                    out.append(("no_data", {}))
-                else:
-                    out.append(self.phrase(side, idx, abs(rel), self.closing(idx), session, lang))
-            else:
-                best = snap.get("CarIdxBestLapTime") or []
-                me = snap["PlayerCarIdx"]
-                if not best or best[idx] <= 0 or best[me] <= 0:
-                    out.append(("no_lap_time", {}))
-                else:
-                    out.append((f"gap_best_{side}", {"name": short_name(session.get("drivers", {}).get(idx)),
-                                                      "gap": num(abs(best[me] - best[idx]), lang)}))
+            key, params, same = self.ranked(side, idx, snap, session, lang) if ranked else ("gap_no_position", {}, False)
+            if near[side] is None or same and near[side][0] == idx:
+                out.append((key, params))           # personne de proche, ou c'est la même voiture : une seule phrase
+                continue
+            name = short_name(session.get("drivers", {}).get(near[side][0]))
+            out.append((f"gap_track_{side}", {"name": name, "gap": num(near[side][1], lang)}))
+            if key in ("gap_leader", "gap_last"):
+                out.append((f"{key}_ranked", {}))
+            elif key not in ("no_data", "no_lap_time", "gap_no_position"):
+                said = text(key, lang, **params)
+                out.append(("gap_ranked", {"said": said[0].lower() + said[1:]}))
         return out
+
+    def ranked(self, side, idx, snap, session, lang):
+        """Écart avec la voiture idx du classement → (phrase, paramètres, dans le même tour que moi?)."""
+        if idx is None:
+            return "gap_leader" if side == "ahead" else "gap_last", {}, False
+        if is_race(snap, session):
+            ref = lap_ref(snap, session)
+            rel = relative(snap, idx, ref)
+            if rel is None:
+                return "no_data", {}, False
+            return *self.phrase(side, idx, abs(rel), self.closing(idx), session, lang), abs(rel) < 0.6 * ref
+        best, me = snap.get("CarIdxBestLapTime") or [], snap["PlayerCarIdx"]
+        if not best or best[idx] <= 0 or best[me] <= 0:
+            return "no_lap_time", {}, False
+        return f"gap_best_{side}", {"name": short_name(session.get("drivers", {}).get(idx)),
+                                    "gap": num(abs(best[me] - best[idx]), lang)}, False
