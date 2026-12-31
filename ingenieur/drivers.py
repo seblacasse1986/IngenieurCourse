@@ -8,7 +8,7 @@ import re
 import unicodedata
 
 from .commands import sound
-from .gaps import is_race, lap_ref, relative, short_name
+from .gaps import is_race, lap_ref, positions, relative, short_name
 from .pit import num
 
 BY_NAME = {"fr": ["position de {}", "où est {}"], "en": ["position of {}", "where is {}"]}
@@ -138,24 +138,23 @@ def gap(idx, snap, session, lang):
 
 def answer(indexes, snap, session, lang="fr"):
     """Position des pilotes visés (dans leur catégorie), et écart avec moi → liste de (phrase, paramètres)."""
-    pos = None if snap is None else snap.get("CarIdxClassPosition") or snap.get("CarIdxPosition")
+    pos, classes = ([], []) if snap is None else positions(snap, session)
     if not pos:
         return [("no_data", {})]
     if not indexes:
         return [("driver_unknown", {})]
     cars = session.get("cars", {})
-    indexes = [i for i in indexes if i in cars and i < len(pos)]
+    indexes = [i for i in indexes if i in cars]
     if not indexes:
         return [("no_data", {})]
     if len(indexes) > MAX_SAME_NAME:
         return [("driver_many", {"n": len(indexes)})]
-    classes = snap.get("CarIdxClass") or []
     multi = len({classes[i] for i in cars if i < len(classes)}) > 1
     out = []
     for i in indexes:
         full = re.sub(r"\d+$", "", cars[i]["name"])
         params = {"name": full if len(indexes) > 1 else short_name(full), "num": cars[i]["number"] or "?"}
-        if pos[i] <= 0:
+        if i >= len(pos) or pos[i] <= 0:
             out.append(("driver_pos_none", params))
         else:
             out.append(("driver_pos_class" if multi else "driver_pos", {**params, "p": pos[i]}))

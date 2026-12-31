@@ -103,7 +103,7 @@ class Race:
         elif key in commands.PIT_COMMANDS:
             reply, params = pit.handle(key, value, self.last, self.fuel, self.session, self.voice.lang, self.send)
         else:
-            reply, params = commands.answer(key, self.last, self.fuel, self.voice.lang)
+            reply, params = commands.answer(key, self.last, self.fuel, self.voice.lang, self.session)
         self.voice.say(reply, **params)
 
     def step(self, snap):

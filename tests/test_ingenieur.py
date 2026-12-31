@@ -448,9 +448,9 @@ class GapsTest(unittest.TestCase):
         self.assertEqual(g.answer("gap_ahead", snap, self.session, "fr"),
                          [("gap_best_ahead", {"name": "Martin", "gap": "0,6"})])
         self.assertEqual(g.update(snap, self.session), [])          # pas d'alertes hors course
-        snap["CarIdxClassPosition"] = [2, 1, 3]                      # je suis en tête
+        snap["CarIdxBestLapTime"] = [89.8, 89.6, 90.4]               # je suis en tête
         self.assertEqual(g.answer("gap_ahead", snap, self.session, "fr"), [("gap_leader", {})])
-        snap["CarIdxClassPosition"] = [0, 0, 0]
+        snap["CarIdxBestLapTime"] = [89.8, -1.0, 90.4]               # pas encore de tour
         self.assertEqual(g.answer("gaps", snap, self.session, "fr"), [("gap_no_position", {})])
         self.assertEqual(g.answer("gaps", None, self.session, "fr"), [("no_data", {})])
 
@@ -503,7 +503,56 @@ class GapsTest(unittest.TestCase):
         self.assertEqual(self.ask("gap_ahead", (0, 2.52, 2, 5), SessionNum=0),
                          ["Sur la piste, devant, Martin à 1,8 secondes",
                           "Au classement, devant, Martin, plus rapide de 1 secondes au meilleur tour"])
-        self.assertEqual(self.ask("gap_ahead", (0, 2.52, 0, 5), CarIdxClassPosition=[0] * 5), ["Sur la piste, devant, Martin à 1,8 secondes"])
+        self.assertEqual(self.ask("gap_ahead", (0, 2.52, 2, 5), SessionNum=0, CarIdxBestLapTime=[90.0, 0, 0, 0, 0]), ["Sur la piste, devant, Martin à 1,8 secondes"])
+
+    RESULTS = """SessionInfo:
+ Sessions:
+ - SessionNum: 0
+   SessionType: Practice
+   ResultsPositions:
+   - Position: 1
+     ClassPosition: 0
+     CarIdx: 3
+     Lap: 9
+     Time: 88.5000
+     FastestLap: 9
+     FastestTime: 88.5000
+     LastTime: 90.1
+   - Position: 2
+     ClassPosition: 1
+     CarIdx: 2
+     Lap: -1
+     FastestTime: -1.0000
+   ResultsFastestLap:
+   - CarIdx: 255
+     FastestLap: 0
+     FastestTime: -1.0000
+ - SessionNum: 1
+   SessionType: Race
+   ResultsPositions:
+DriverInfo:
+ Drivers:
+"""
+
+    def test_practice_ranked_by_best_lap(self):
+        from ingenieur import commands, drivers
+        self.assertEqual(self.gaps.best_laps(self.RESULTS), {0: {3: 88.5}, 1: {}})
+        cars = {i: {"name": n, "number": str(i)} for i, n in enumerate(("Al Martin", "Moi", "Bob Tremblay", "Luc Roy", "Zoe Proto"))}
+        s = {"session_types": {0: "Practice", 1: "Race"}, "best_laps": self.gaps.best_laps(self.RESULTS), "cars": cars, "drivers": {i: c["name"] for i, c in cars.items()},
+             "classes": {0: 5, 1: 5, 2: 5, 3: 5, 4: 7}}
+        # iRacing dit autre chose (positions, catégorie à zéro) : seul le meilleur tour compte. Roy est parti, son temps reste
+        snap = {"PlayerCarIdx": 1, "SessionNum": 0, "PlayerCarPosition": 1, "CarIdxClassPosition": [3, 1, 2, 0, 0],
+                "CarIdxClass": [5, 5, 5, 0, 7], "CarIdxLap": [3] * 5, "CarIdxBestLapTime": [89.0, 90.0, 91.0, -1.0, 80.0]}
+        self.assertEqual(self.gaps.positions(snap, s)[0], [2, 3, 4, 1, 1])
+        self.assertEqual(commands.answer("position", snap, None, "fr", s), ("position_is", {"p": 3}))
+        self.assertEqual(drivers.answer([3], snap, s)[0], ("driver_pos_class", {"name": "Roy", "num": "3", "p": 1}))
+        self.assertEqual(self.gaps.Gaps().answer("driver_ahead", snap, s, "fr")[0][1]["name"], "Martin")
+        self.assertEqual(self.gaps.Gaps().answer("gap_behind", snap, s, "fr"), [("gap_best_behind", {"name": "Tremblay", "gap": "1"})])
+        snap["CarIdxBestLapTime"][1] = -1.0
+        self.assertEqual(commands.answer("position", snap, None, "fr", s)[0], "no_position")
+        snap["SessionNum"] = 1                                       # en course : le classement d'iRacing
+        self.assertEqual(self.gaps.positions(snap, s)[0], [3, 1, 2, 0, 0])
+        self.assertEqual(commands.answer("position", snap, None, "fr", s), ("position_is", {"p": 1}))
 
     def test_pit_stop_resets_trend(self):
         g = self.gaps.Gaps()

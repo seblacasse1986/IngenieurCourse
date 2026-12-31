@@ -159,7 +159,7 @@ def lap_time(seconds, lang):
     return f"{int(m)} minute {s_txt}" if lang == "fr" else f"{int(m)} {s_txt}"
 
 
-def answer(key, snap, fuel, lang):
+def answer(key, snap, fuel, lang, session=None):
     """Réponse à une commande, à partir de la dernière image (None si iRacing n'est pas en session)."""
     if key == "radio":
         return "radio_ok", {}
@@ -173,7 +173,11 @@ def answer(key, snap, fuel, lang):
             return "fuel_liters", {"l": l_txt}
         return "fuel_status", {"l": l_txt, "n": int(laps)}
     if key == "position":
-        p = snap.get("PlayerCarPosition", 0)
+        from .gaps import by_best_lap, positions
+        p, me = snap.get("PlayerCarPosition", 0), snap.get("PlayerCarIdx")
+        if me is not None and by_best_lap(snap, session):      # essais : rang de mon meilleur tour, dans ma catégorie
+            pos = positions(snap, session)[0]
+            p = pos[me] if me < len(pos) else 0
         return ("position_is", {"p": p}) if p else ("no_position", {})
     if key in ("last_lap", "best_lap"):
         t = snap.get("LapLastLapTime" if key == "last_lap" else "LapBestLapTime", 0.0)
