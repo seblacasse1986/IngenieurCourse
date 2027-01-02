@@ -15,6 +15,8 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
 - **Radar** : petite fenêtre transparente par-dessus le jeu, à cocher dans `parametres.bat` (désactivée au départ; bouton « Placer » pour la glisser où tu veux, et taille au choix). Montre les voitures à moins de 20 m devant et derrière; se cache quand il n'y a personne et aux puits. iRacing ne donne pas la place des voitures en largeur : une voiture devant ou derrière est dessinée au centre, et passe à gauche ou à droite une fois à ta hauteur. iRacing doit être en mode fenêtré ou sans bordure; pas visible en VR.
 - **Commandes vocales** : tiens la touche **E** (bip), pose ta question, relâche. L'application n'écoute que pendant l'appui : tu peux parler à tes amis avec une autre touche sans la déranger. Reconnaissance hors ligne (Vosk), limitée à la liste de commandes :
 
+  Dans `parametres.bat` : choix du micro, bouton « Tester » (niveau et phrase comprise), et « Garder les phrases non comprises » (désactivé au départ; enregistrées sur ton PC seulement, 200 au plus). Les 0,4 s d'avant l'appui sont gardées en mémoire, pour ne pas perdre le premier mot. Une question presque exacte est acceptée; un réglage (arrêt, pluie, conseils) demande la phrase exacte. Le tableau donne les phrases principales; la liste complète est dans « Voir toutes les commandes vocales ».
+
   | Commande | Français | English |
   |---|---|---|
   | Essence | combien d'essence · essence · niveau d'essence · carburant | how much fuel · fuel · fuel status |

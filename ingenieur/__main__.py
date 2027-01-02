@@ -5,6 +5,7 @@
     python -m ingenieur --replay FICHIER.ibt    # rejoue une télémétrie enregistrée (--speed 10, --mute)
 """
 import argparse
+import re
 import sys
 import time
 
@@ -54,18 +55,22 @@ class Race:
 
     def understand(self, text, lang, second=""):
         """(commande, nombre, pilotes visés ou None). second : avis du reconnaisseur limité aux commandes fixes."""
-        found = drivers.find(text, self.driver_book)
+        found = drivers.find(re.sub(r"^(\[unk\] )+", "", text), self.driver_book)   # bruit avant la phrase
         if found:
             return None, None, found
-        # « position [unk] » : un pilote mal compris, surtout pas ma position
-        key, value = (None, None) if found is not None else commands.match(text.replace("[unk]", ""), lang)
-        if key is None and "[unk]" not in second:
-            key, value = commands.match(second, lang)
+        if found is None:
+            key, value = commands.understand(text, second, lang)
+        else:   # « position [unk] » : un pilote mal compris, surtout pas ma position
+            key, value = commands.match(second, lang) if "[unk]" not in second else (None, None)
         return key, value, found if key is None else None
 
     def heard(self, text, lang, second=""):
-        """Phrase reconnue au push-to-talk → réponse de l'ingénieur (ou réglage de l'arrêt au stand)."""
+        """Phrase reconnue au push-to-talk → réponse de l'ingénieur (ou réglage de l'arrêt au stand). False si pas compris."""
         key, value, found = self.understand(text, lang, second)
+        self.reply(text, key, value, found)
+        return key is not None or bool(found)
+
+    def reply(self, text, key, value, found):
         self.voice.log(f"[toi] {text or '…'}")
         if found is not None:
             for reply, params in drivers.answer(found, self.last, self.session, self.voice.lang):
@@ -188,7 +193,7 @@ def start_listener(race, a):
     try:
         from .listen import Listener
         race.listener = Listener(a.lang, commands.phrases(a.lang), lambda *texts: race.heard(texts[0], a.lang, *texts[1:]),
-                                 key=a.ptt, log=race.voice.log)
+                                 key=a.ptt, log=race.voice.log, mic=a.mic, keep_missed=a.keep_missed)
         race.update_phrases()
         race.listener.start()
     except ImportError:
@@ -207,6 +212,7 @@ def main(argv=None):
     p.add_argument("--ptt", default=cfg["ptt"], metavar="TOUCHE", help=f"touche du push-to-talk (réglée : {cfg['ptt']})")
     p.add_argument("--no-ptt", action="store_true", help="sans commandes vocales")
     a = p.parse_args(argv)
+    a.mic, a.keep_missed = cfg["mic"], cfg["keep_missed"]
     if not a.replay:
         place = single.take_over()
         if place == "remplacé":

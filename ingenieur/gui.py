@@ -5,11 +5,12 @@ import tkinter as tk
 from tkinter import ttk
 
 from . import radar, settings
-from .commands import cheat_sheet
+from .commands import cheat_sheet, label, phrases, understand
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BG, FG, MUTED, ACCENT = "#f6f6f4", "#1d1d1b", "#77776f", "#c8102e"
 FONT = ("Segoe UI", 10)
+DEFAULT_MIC = "Micro par défaut de Windows"
 
 
 class SettingsWindow:
@@ -39,6 +40,9 @@ class SettingsWindow:
         self.lang = tk.StringVar(value=cfg["lang"])
         self.ptt = tk.StringVar(value=cfg["ptt"])
         self.voice_commands = tk.BooleanVar(value=cfg["voice_commands"])
+        self.mic = tk.StringVar(value=cfg["mic"] or DEFAULT_MIC)
+        self.keep_missed = tk.BooleanVar(value=cfg["keep_missed"])
+        self.mic_level = tk.IntVar()
         self.spotter = tk.BooleanVar(value=cfg["spotter"])
         self.fuel = tk.BooleanVar(value=cfg["fuel"])
         self.gaps = tk.BooleanVar(value=cfg["gaps"])
@@ -57,13 +61,16 @@ class SettingsWindow:
         self.commands_window = None
         self.lang.trace_add("write", lambda *_: self.commands_window and self.show_commands())
 
-        f = ttk.Frame(root)
-        f.pack(fill="both")
-        f.columnconfigure(1, weight=1)
-        r = 0
-        ttk.Label(f, text="Réglages", style="Title.TLabel").grid(row=r, column=0, columnspan=3, sticky="w", pady=(0, 14))
+        ttk.Label(root, text="Réglages", style="Title.TLabel").pack(anchor="w")
+        columns = ttk.Frame(root)
+        columns.pack(fill="both")
+        f, right = ttk.Frame(columns), ttk.Frame(columns)      # voix et écoute à gauche, annonces et radar à droite
+        f.pack(side="left", anchor="n", padx=(0, 40))
+        right.pack(side="left", anchor="n")
+        for column in (f, right):
+            column.columnconfigure(1, weight=1)
 
-        r = self.section(f, r + 1, "LANGUE")
+        r = self.section(f, 0, "LANGUE")
         lang = ttk.Frame(f)
         lang.grid(row=r, column=0, columnspan=3, sticky="w")
         ttk.Radiobutton(lang, text="Français", value="fr", variable=self.lang).pack(side="left", padx=(0, 18))
@@ -79,7 +86,22 @@ class SettingsWindow:
         ttk.Button(f, text="Voir toutes les commandes vocales", command=self.show_commands).grid(
             row=r + 1, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
-        r = self.section(f, r + 2, "ANNONCES")
+        r = self.section(f, r + 2, "MICRO")
+        ttk.Combobox(f, textvariable=self.mic, values=[DEFAULT_MIC, *mic_names()], state="readonly", width=34).grid(
+            row=r, column=0, columnspan=2, sticky="ew", padx=(0, 10))
+        self.mic_btn = ttk.Button(f, text="Tester", command=self.test_mic)
+        self.mic_btn.grid(row=r, column=2, sticky="e")
+        ttk.Progressbar(f, variable=self.mic_level, maximum=100).grid(row=r + 1, column=0, columnspan=3, sticky="ew", pady=8)
+        ttk.Checkbutton(f, text="Garder les phrases non comprises", variable=self.keep_missed).grid(
+            row=r + 2, column=0, columnspan=2, sticky="w")
+        ttk.Button(f, text="Dossier", command=self.open_missed).grid(row=r + 2, column=2, sticky="e")
+
+        r = self.section(f, r + 3, "VOIX")
+        r = self.slider(f, r, "Volume", self.volume, 0, 100)
+        r = self.slider(f, r, "Vitesse", self.rate, -10, 10)
+
+        f = right
+        r = self.section(f, 0, "ANNONCES")
         ttk.Checkbutton(f, text="Spotter (voitures à gauche et à droite)", variable=self.spotter).grid(
             row=r, column=0, columnspan=3, sticky="w")
         ttk.Checkbutton(f, text="Essence (tours restants)", variable=self.fuel).grid(
@@ -105,10 +127,6 @@ class SettingsWindow:
         r = self.slider(f, r + 1, "Taille", self.radar_size, 160, 400)
         self.radar_size.trace_add("write", lambda *_: self.radar_window and self.preview_radar())
 
-        r = self.section(f, r, "VOIX")
-        r = self.slider(f, r, "Volume", self.volume, 0, 100)
-        r = self.slider(f, r, "Vitesse", self.rate, -10, 10)
-
         bar = ttk.Frame(root)
         bar.pack(fill="x", pady=(22, 0))
         ttk.Button(bar, text="Tester la voix", command=self.test_voice).pack(side="left")
@@ -130,6 +148,7 @@ class SettingsWindow:
     # --- actions ---------------------------------------------------------------
     def values(self):
         return {"lang": self.lang.get(), "ptt": self.ptt.get(), "voice_commands": self.voice_commands.get(),
+                "mic": "" if self.mic.get() == DEFAULT_MIC else self.mic.get(), "keep_missed": self.keep_missed.get(),
                 "spotter": self.spotter.get(), "fuel": self.fuel.get(), "gaps": self.gaps.get(),
                 "strategy": self.strategy.get(), "pace": self.pace.get(),
                 "coach": self.coach.get(), "incidents": self.incidents.get(),
@@ -229,6 +248,41 @@ class SettingsWindow:
         os.startfile(os.path.join(HERE, "lancer.bat"))
         self.status.set("Ingénieur démarré dans sa propre fenêtre (il remplace celui qui tournait).")
 
+    def open_missed(self):
+        from .listen import missed_dir
+        os.makedirs(missed_dir(), exist_ok=True)
+        os.startfile(missed_dir())
+
+    def test_mic(self):
+        """Écoute quatre secondes : niveau en direct, puis ce qui est compris. Le fil d'écoute ne touche pas à tkinter."""
+        v = self.values()
+        state = {"level": 0, "status": "Préparation de l'écoute…", "done": False}
+        self.mic_btn.state(["disabled"])
+
+        def run():
+            try:
+                from .listen import try_mic
+                peak, text = try_mic(v["lang"], v["mic"], phrases(v["lang"]), lambda n: state.update(level=n),
+                                     lambda: state.update(status="Parle maintenant : dis une commande…"),
+                                     log=lambda m: state.update(status=m))
+                state["status"] = mic_verdict(peak, text, v["lang"])
+            except ImportError:
+                state["status"] = "Il manque vosk et sounddevice (pip install -r requirements.txt)."
+            except Exception as e:      # micro occupé, refusé par Windows, modèle introuvable…
+                state["status"] = f"Micro inutilisable : {e}"
+            state["done"] = True
+
+        def refresh():
+            done = state["done"]
+            self.mic_level.set(0 if done else min(100, state["level"] // 50))
+            self.status.set(state["status"])
+            if done:
+                self.mic_btn.state(["!disabled"])
+            else:
+                self.root.after(50, refresh)
+        threading.Thread(target=run, daemon=True).start()
+        refresh()
+
     def test_voice(self):
         v = self.values()
         self.status.set("Préparation de la voix…")
@@ -241,6 +295,27 @@ class SettingsWindow:
             winsound.PlaySound(voice.path(voice_text(voice.lang)), winsound.SND_FILENAME)
             self.root.after(0, lambda: self.status.set(""))
         threading.Thread(target=run, daemon=True).start()
+
+
+def mic_names():
+    """Micros branchés; vide si sounddevice n'est pas installé ou s'il n'y a aucun micro."""
+    try:
+        import sounddevice
+        from .listen import microphones
+        return list(microphones(sounddevice))
+    except Exception:
+        return []
+
+
+def mic_verdict(peak, text, lang):
+    from .listen import QUIET, WEAK
+    if peak < QUIET:
+        return "Aucun son : vérifie le micro choisi, et son accès dans la confidentialité de Windows."
+    key, _ = understand(text, "", lang)
+    weak = " Micro faible : monte son niveau dans Windows." if peak < WEAK else ""
+    if key:
+        return f"Compris : « {text} » ({label(key)}).{weak}"
+    return f"Pas compris : « {text or '…'} ».{weak}"
 
 
 def voice_text(lang):

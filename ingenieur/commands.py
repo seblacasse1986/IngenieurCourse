@@ -3,45 +3,61 @@
 Chaque commande a plusieurs façons de la dire. answer() lit la dernière image de télémétrie
 et renvoie (clé de phrase, paramètres) pour voice.say().
 """
+from difflib import SequenceMatcher
 
 COMMANDS = {
-    "fuel": {"fr": ["combien d'essence", "essence", "niveau d'essence", "carburant"],
-             "en": ["how much fuel", "fuel", "fuel status"]},
-    "gap_ahead": {"fr": ["écart devant"], "en": ["gap ahead", "gap in front"]},
-    "gap_behind": {"fr": ["écart derrière"], "en": ["gap behind"]},
-    "driver_ahead": {"fr": ["qui est devant", "info devant", "pilote devant"],
-                     "en": ["who is ahead", "who is in front", "driver ahead"]},
-    "driver_behind": {"fr": ["qui est derrière", "info derrière", "pilote derrière"],
-                      "en": ["who is behind", "driver behind"]},
-    "gaps": {"fr": ["écarts", "les écarts"], "en": ["gaps"]},
-    "position": {"fr": ["position", "ma position", "quelle position"],
-                 "en": ["position", "my position", "what position"]},
-    "last_lap": {"fr": ["dernier tour", "temps du dernier tour"],
-                 "en": ["last lap", "last lap time"]},
-    "best_lap": {"fr": ["meilleur tour", "temps du meilleur tour"],
-                 "en": ["best lap", "best lap time"]},
-    "remaining": {"fr": ["tours restants", "combien de tours", "temps restant"],
-                  "en": ["laps remaining", "how many laps", "time remaining"]},
-    "radio": {"fr": ["radio", "test radio", "tu m'entends"],
-              "en": ["radio check", "can you hear me"]},
+    "fuel": {"fr": ["combien d'essence", "essence", "niveau d'essence", "carburant", "il me reste combien d'essence",
+                    "combien d'essence il me reste", "j'ai combien d'essence"],
+             "en": ["how much fuel", "fuel", "fuel status", "how much fuel do i have", "how much fuel is left"]},
+    "gap_ahead": {"fr": ["écart devant", "l'écart devant", "combien devant", "il est à combien devant"],
+                  "en": ["gap ahead", "gap in front", "how far ahead", "what is the gap ahead"]},
+    "gap_behind": {"fr": ["écart derrière", "l'écart derrière", "combien derrière", "il est à combien derrière"],
+                   "en": ["gap behind", "how far behind", "what is the gap behind"]},
+    "driver_ahead": {"fr": ["qui est devant", "info devant", "pilote devant", "c'est qui devant", "qui est devant moi"],
+                     "en": ["who is ahead", "who is in front", "driver ahead", "who is ahead of me"]},
+    "driver_behind": {"fr": ["qui est derrière", "info derrière", "pilote derrière", "c'est qui derrière",
+                             "qui est derrière moi"],
+                      "en": ["who is behind", "driver behind", "who is behind me"]},
+    "gaps": {"fr": ["écarts", "les écarts", "c'est quoi les écarts"],
+             "en": ["gaps", "what are the gaps"]},
+    "position": {"fr": ["position", "ma position", "quelle position", "c'est quoi ma position",
+                        "je suis en quelle position", "je suis combien"],
+                 "en": ["position", "my position", "what position", "what is my position", "what position am i in"]},
+    "last_lap": {"fr": ["dernier tour", "temps du dernier tour", "mon dernier tour", "c'est quoi mon dernier tour"],
+                 "en": ["last lap", "last lap time", "my last lap", "what was my last lap"]},
+    "best_lap": {"fr": ["meilleur tour", "temps du meilleur tour", "mon meilleur tour", "c'est quoi mon meilleur tour"],
+                 "en": ["best lap", "best lap time", "my best lap", "what is my best lap"]},
+    "remaining": {"fr": ["tours restants", "combien de tours", "temps restant", "il reste combien de tours",
+                         "combien de tours il reste", "il reste combien de temps", "combien de temps il reste"],
+                  "en": ["laps remaining", "how many laps", "time remaining", "how many laps left",
+                         "how much time is left"]},
+    "radio": {"fr": ["radio", "test radio", "tu m'entends", "est-ce que tu m'entends"],
+              "en": ["radio check", "can you hear me", "do you hear me"]},
     # --- stratégie (strategy.py) ---
-    "strategy": {"fr": ["stratégie", "quand je m'arrête", "quel tour pour l'arrêt"],
-                 "en": ["strategy", "when do i pit", "when should i box"]},
-    "pit_exit": {"fr": ["où je ressors", "sortie des stands", "où je ressors si je m'arrête"],
-                 "en": ["where do i come out", "pit exit", "where do i rejoin"]},
+    "strategy": {"fr": ["stratégie", "quand je m'arrête", "quel tour pour l'arrêt", "je rentre quand",
+                        "quand est-ce que je rentre", "je m'arrête quand", "c'est quoi la stratégie"],
+                 "en": ["strategy", "when do i pit", "when should i box", "when do i stop", "what is the strategy"]},
+    "pit_exit": {"fr": ["où je ressors", "sortie des stands", "où je ressors si je m'arrête", "je ressors où",
+                        "si je m'arrête je ressors où"],
+                 "en": ["where do i come out", "pit exit", "where do i rejoin", "where will i come out"]},
     "service_together": {"fr": ["essence et pneus ensemble"], "en": ["fuel and tires together"]},
     "service_split": {"fr": ["essence puis pneus"], "en": ["fuel then tires"]},
-    "tire_advice": {"fr": ["conseil pneus", "état des pneus"], "en": ["tire advice", "tire status"]},
-    "weather": {"fr": ["météo", "la météo", "est-ce qu'il pleut"], "en": ["weather", "is it raining"]},
+    "tire_advice": {"fr": ["conseil pneus", "état des pneus", "comment sont mes pneus", "mes pneus sont comment"],
+                    "en": ["tire advice", "tire status", "how are my tires"]},
+    "weather": {"fr": ["météo", "la météo", "est-ce qu'il pleut", "c'est quoi la météo", "quel temps il fait"],
+                "en": ["weather", "is it raining", "how is the weather"]},
     "rain_in": {"fr": ["pluie dans {m} minutes"], "en": ["rain in {m} minutes"]},
     "rain_cancel": {"fr": ["annule la pluie"], "en": ["cancel the rain"]},
-    "sof": {"fr": ["force du peloton", "niveau du peloton"], "en": ["strength of field", "field strength"]},
-    "incidents": {"fr": ["mes incidents", "combien d'incidents", "combien de sorties de piste"],
-                  "en": ["my incidents", "how many incidents", "incident count"]},
+    "sof": {"fr": ["force du peloton", "niveau du peloton", "c'est quoi le niveau du peloton"],
+            "en": ["strength of field", "field strength", "what is the strength of field"]},
+    "incidents": {"fr": ["mes incidents", "combien d'incidents", "combien de sorties de piste", "j'ai combien d'incidents"],
+                  "en": ["my incidents", "how many incidents", "incident count", "how many incidents do i have"]},
     # --- rythme et pilotage (coach.py) ---
-    "pace": {"fr": ["mon rythme", "comment est mon rythme"], "en": ["my pace", "how is my pace"]},
-    "coach": {"fr": ["où je perds du temps", "où je peux m'améliorer", "conseil de pilotage"],
-              "en": ["where am i losing time", "where can i improve", "driving advice"]},
+    "pace": {"fr": ["mon rythme", "comment est mon rythme", "c'est quoi mon rythme", "je roule comment"],
+             "en": ["my pace", "how is my pace", "what is my pace"]},
+    "coach": {"fr": ["où je perds du temps", "où je peux m'améliorer", "conseil de pilotage",
+                     "où est-ce que je perds du temps", "comment je peux m'améliorer"],
+              "en": ["where am i losing time", "where can i improve", "driving advice", "how can i improve"]},
     "advice_on": {"fr": ["active les conseils"], "en": ["turn on advice"]},
     "advice_off": {"fr": ["coupe les conseils", "arrête les conseils"], "en": ["turn off advice", "stop the advice"]},
     # --- stand (pit.py) ---
@@ -90,6 +106,11 @@ PIT_COMMANDS = {k for k in COMMANDS if k.startswith(("tires_", "pressure_", "fue
                 or k in ("repair", "no_repair", "windshield", "clear_stop", "pit_status")}
 COACH_COMMANDS = {"pace", "coach"}
 STRATEGY_COMMANDS = {"strategy", "pit_exit", "service_together", "service_split", "tire_advice", "weather", "rain_in", "rain_cancel"}
+# celles qui changent quelque chose : phrase exacte exigée, mieux vaut faire répéter que changer les mauvais pneus
+STRICT = PIT_COMMANDS | {"service_together", "service_split", "rain_in", "rain_cancel", "advice_on", "advice_off"}
+CLOSE = 0.75           # part des mots en commun pour accepter une phrase presque exacte
+MARGIN = 0.1           # avance exigée sur toute autre commande
+MIN_WORDS = 3          # en dessous, on devine trop (« est devant » : l'écart ou le pilote?)
 # nombres dits dans les commandes ({n} : psi, {l} : litres, {m} : minutes) — mots connus des modèles Vosk
 NUMBERS = {
     "fr": {1: "un", 2: "deux", 3: "trois", 4: "quatre", 5: "cinq", 10: "dix", 15: "quinze", 20: "vingt",
@@ -148,6 +169,35 @@ def match(heard, lang):
     """Texte reconnu → (clé de commande, nombre ou None), ou (None, None)."""
     said = sound(heard.lower())
     return next((hit for phrase, hit in phrasebook(lang).items() if sound(phrase) == said), (None, None))
+
+
+def close(heard, lang):
+    """Comme match(), pour une phrase presque exacte : une seule commande doit y ressembler, et ne rien changer."""
+    def words(s):
+        return sound(s.lower()).replace("'", " ").split()
+    said, best = words(heard), {}
+    if len(said) < MIN_WORDS:
+        return None, None
+    for phrase, hit in phrasebook(lang).items():
+        score = SequenceMatcher(None, said, words(phrase), autojunk=False).ratio()
+        best[hit] = max(score, best.get(hit, 0.0))
+    (first, s1), (_, s2) = sorted(best.items(), key=lambda b: -b[1])[:2]
+    return first if s1 >= CLOSE and s1 - s2 >= MARGIN and first[0] not in STRICT else (None, None)
+
+
+def understand(text, second, lang):
+    """Commande fixe d'après les deux avis du reconnaisseur : la phrase exacte d'abord, puis une phrase proche."""
+    key, value = match(text.replace("[unk]", ""), lang)
+    if key is None and "[unk]" not in second:
+        key, value = match(second, lang)
+    for said in (text, second):
+        if key is None:
+            key, value = close(said, lang)
+    return key, value
+
+
+def label(key):
+    return next(keys[key] for _, keys in GROUPS if key in keys)
 
 
 def lap_time(seconds, lang):

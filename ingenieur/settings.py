@@ -9,6 +9,8 @@ DEFAULTS = {
     "lang": "fr",           # fr | en
     "ptt": "E",             # touche du push-to-talk (lettre ou chiffre)
     "voice_commands": True, # écoute au push-to-talk
+    "mic": "",              # nom du micro (vide : celui par défaut de Windows)
+    "keep_missed": False,   # garder sur ce PC les phrases non comprises
     "spotter": True,        # annonces voiture à gauche / à droite
     "fuel": True,           # annonces d'essence automatiques
     "gaps": True,           # alertes d'écart (on rattrape devant, on se fait rattraper)

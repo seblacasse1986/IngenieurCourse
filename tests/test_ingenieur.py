@@ -1052,6 +1052,125 @@ class CoachTest(unittest.TestCase):
         self.assertEqual(self.m.judge("coach_brake_later", before, {**now, "time": 11.0}, best)[0], "spoiled")
 
 
+class CloseCommandsTest(unittest.TestCase):
+    """Phrases presque exactes : acceptées pour une question, jamais pour un réglage."""
+
+    def test_close_question_is_understood(self):
+        from ingenieur.commands import understand
+        self.assertEqual(understand("reste combien d'essence", "", "fr"), ("fuel", None))
+        self.assertEqual(understand("combien de tours reste", "", "fr"), ("remaining", None))
+        self.assertEqual(understand("how much fuel do i", "", "en"), ("fuel", None))
+
+    def test_ambiguous_or_noise_is_refused(self):
+        from ingenieur.commands import understand
+        for said in ("", "[unk]", "écart", "tour", "qui est", "combien", "info", "est devant", "[unk] tour [unk]"):
+            self.assertEqual(understand(said, "", "fr"), (None, None), said)
+
+    def test_settings_need_the_exact_phrase(self):
+        from ingenieur.commands import understand
+        for said in ("change pneus", "change les quatre", "pression plus", "ajoute litres", "plein essence", "pas pneus",
+                     "pluie dans minutes", "coupe conseils", "annule arrêt"):
+            self.assertEqual(understand(said, "", "fr"), (None, None), said)
+        self.assertEqual(understand("change les pneus", "", "fr"), ("tires_all", None))
+
+    def test_a_missing_word_never_changes_a_setting(self):
+        """Un mot perdu dans n'importe quelle phrase : jamais un réglage ni une autre question devinés."""
+        from ingenieur.commands import STRICT, close, phrasebook
+        for lang in ("fr", "en"):
+            for phrase, hit in phrasebook(lang).items():
+                words = phrase.split()
+                for i in range(len(words)):
+                    got = close(" ".join(words[:i] + words[i + 1:]), lang)
+                    self.assertNotIn(got[0], STRICT, phrase)
+                    if hit[0] not in STRICT:
+                        self.assertIn(got, (hit, (None, None)), f"{phrase} sans {words[i]}")
+
+
+class FakeRecognizer:
+    """Chaque bloc est un mot."""
+
+    def __init__(self, model, rate, words):
+        self.words = []
+
+    def AcceptWaveform(self, data):
+        self.words.append(data.decode())
+
+    def FinalResult(self):
+        import json
+        return json.dumps({"text": " ".join(self.words)})
+
+
+class ListenTest(unittest.TestCase):
+    def listener(self, held, before=(), during=(), after=(), understood=True, keep=False):
+        """Un appui : blocs arrivés avant, pendant et après; held : durée de l'appui (s)."""
+        import queue
+        from types import SimpleNamespace
+        from unittest import mock
+        from ingenieur import listen
+        ear = listen.Listener.__new__(listen.Listener)
+        ear.vosk, ear.model, ear.vk = SimpleNamespace(KaldiRecognizer=FakeRecognizer), None, 69
+        ear.grammars, ear.audio, ear.keep_missed, ear.log, said = ["a", "b"], queue.Queue(), keep, print, []
+        ear.on_text = lambda *texts: said.append(texts) or understood
+        for data in before:
+            ear.audio.put(data)
+        ear._trim()
+        for data in during:
+            ear.audio.put(data)
+        clock = [0.0]
+
+        def key_down(vk):
+            clock[0] += 0.05
+            return clock[0] < held
+        with mock.patch.multiple(listen, key_down=key_down, winsound=mock.Mock(),
+                                 time=mock.Mock(time=lambda: clock[0], sleep=lambda s: [ear.audio.put(d) for d in after])), \
+                mock.patch.object(listen, "save_missed") as save:
+            ear._utterance()
+        return said, save
+
+    def test_keeps_the_start_and_the_end(self):
+        from ingenieur.listen import BEFORE
+        old = [b"vieux"] * 5
+        said, _ = self.listener(0.5, before=old + [b"x"] * (BEFORE - 1) + [b"combien"], during=[b"d'essence"], after=[b"fin"])
+        self.assertEqual(said, [(" ".join(["x"] * (BEFORE - 1) + ["combien d'essence fin"]),) * 2])
+
+    def test_brushed_key_is_ignored(self):
+        self.assertEqual(self.listener(0.1, during=[b"essence"])[0], [])
+
+    def test_missed_phrases_kept_only_if_asked(self):
+        self.assertFalse(self.listener(0.5, during=[b"bla"], understood=False)[1].called)
+        self.assertFalse(self.listener(0.5, during=[b"bla"], keep=True)[1].called)
+        self.assertTrue(self.listener(0.5, during=[b"bla"], understood=False, keep=True)[1].called)
+
+    def test_missed_file_and_limit(self):
+        import wave
+        from unittest import mock
+        from ingenieur import listen
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(listen, "MAX_MISSED", 2):
+            for i in range(4):
+                path = listen.save_missed([b"\1\0" * 800, b"\2\0" * 800], [f"où est [unk] {i}"], d)
+            self.assertEqual(len(os.listdir(d)), 2)
+            self.assertTrue(path.endswith("où est xx 3.wav"))
+            with wave.open(path) as w:
+                self.assertEqual((w.getframerate(), w.getnframes()), (16000, 1600))
+
+    def test_microphones_of_one_audio_system(self):
+        from ingenieur.listen import microphones
+
+        class Sd:
+            devices = [{"name": "Casque", "max_input_channels": 1, "hostapi": 0},
+                       {"name": "Haut-parleurs", "max_input_channels": 0, "hostapi": 0},
+                       {"name": "Webcam", "max_input_channels": 2, "hostapi": 0},
+                       {"name": "Casque", "max_input_channels": 1, "hostapi": 2}]
+
+            def query_devices(self, kind=None):
+                return self.devices[0] if kind else self.devices
+        self.assertEqual(microphones(Sd()), {"Casque": 0, "Webcam": 2})
+
+    def test_level(self):
+        from ingenieur.listen import level
+        self.assertEqual((level(b""), level(b"\0\0" * 10), level(b"\x64\0" * 10)), (0, 0, 100))
+
+
 class CommandListTest(unittest.TestCase):
     def test_every_command_is_listed_once(self):
         from ingenieur.commands import COMMANDS, GROUPS, cheat_sheet
