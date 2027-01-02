@@ -10,6 +10,7 @@ from .commands import cheat_sheet, label, phrases, understand
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BG, FG, MUTED, ACCENT = "#f6f6f4", "#1d1d1b", "#77776f", "#c8102e"
 FONT = ("Segoe UI", 10)
+VOICES = {"tom": "Tom (actuelle)", "estelle": "Estelle", "javert": "Javert", "charles": "Charles", "alba": "Alba"}
 DEFAULT_MIC = "Micro par défaut de Windows"
 
 
@@ -55,6 +56,8 @@ class SettingsWindow:
         self.radar_size = tk.IntVar(value=cfg["radar_size"])
         self.radar_xy = cfg["radar_x"], cfg["radar_y"]
         self.radar_window = None
+        self.voice = tk.StringVar(value=VOICES[cfg["voice"]])
+        self.radio = tk.BooleanVar(value=cfg["radio"])
         self.volume = tk.IntVar(value=cfg["volume"])
         self.rate = tk.IntVar(value=cfg["rate"])
         self.status = tk.StringVar()
@@ -97,8 +100,13 @@ class SettingsWindow:
         ttk.Button(f, text="Dossier", command=self.open_missed).grid(row=r + 2, column=2, sticky="e")
 
         r = self.section(f, r + 3, "VOIX")
+        ttk.Label(f, text="Voix française").grid(row=r, column=0, sticky="w", pady=3)
+        ttk.Combobox(f, textvariable=self.voice, values=list(VOICES.values()), state="readonly", width=16).grid(
+            row=r, column=1, sticky="w", padx=10)
+        ttk.Checkbutton(f, text="Effet radio", variable=self.radio).grid(row=r, column=2, sticky="e")
+        r += 1
         r = self.slider(f, r, "Volume", self.volume, 0, 100)
-        r = self.slider(f, r, "Vitesse", self.rate, -10, 10)
+        r = self.slider(f, r, "Vitesse (Tom)", self.rate, -10, 10)
 
         f = right
         r = self.section(f, 0, "ANNONCES")
@@ -155,6 +163,7 @@ class SettingsWindow:
                 "sof": self.sof.get(),
                 "radar": self.radar.get(), "radar_size": int(self.radar_size.get()),
                 "radar_x": self.radar_xy[0], "radar_y": self.radar_xy[1],
+                "voice": next(k for k, name in VOICES.items() if name == self.voice.get()), "radio": self.radio.get(),
                 "volume": int(self.volume.get()), "rate": int(self.rate.get())}
 
     def place_radar(self):
@@ -289,11 +298,18 @@ class SettingsWindow:
 
         def run():
             from .voice import Voice
-            voice = Voice(v["lang"], log=lambda m: None, rate=v["rate"], volume=v["volume"])
-            voice.render([voice_text(voice.lang)])
+            voice = Voice(v["lang"], log=lambda m: self.root.after(0, self.status.set, m), rate=v["rate"],
+                          volume=v["volume"], voice=v["voice"], radio=v["radio"])
+            wanted = voice.engine
+            said = [voice_text(voice.lang)]
+            voice.render(said)
+            voice.close()
             import winsound
-            winsound.PlaySound(voice.path(voice_text(voice.lang)), winsound.SND_FILENAME)
-            self.root.after(0, lambda: self.status.set(""))
+            path = voice.ready(said[0])
+            if path:
+                winsound.PlaySound(path, winsound.SND_FILENAME)
+            if path and voice.engine == wanted and (v["voice"] == "tom" or v["lang"] == "en" or wanted.startswith("pocket")):
+                self.root.after(0, self.status.set, "")      # sinon, on laisse le message qui dit pourquoi
         threading.Thread(target=run, daemon=True).start()
 
 

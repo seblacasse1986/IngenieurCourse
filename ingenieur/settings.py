@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 
+from .pocket import VOICES
 from .radar import AUTO
 
 DEFAULTS = {
@@ -23,6 +24,8 @@ DEFAULTS = {
     "radar_size": 240,      # pixels, 160-400
     "radar_x": AUTO,        # coin haut gauche à l'écran (AUTO : en bas au centre)
     "radar_y": AUTO,
+    "voice": "tom",         # voix française : tom (Piper) ou une de pocket.VOICES
+    "radio": False,         # effet radio sur la voix
     "volume": 100,          # 0-100
     "rate": 2,              # vitesse de la voix, -10 à 10
 }
@@ -46,6 +49,7 @@ def clean(data):
             out[k] = v if isinstance(v, str) and v else default
     out["lang"] = out["lang"] if out["lang"] in ("fr", "en") else "fr"
     out["ptt"] = out["ptt"].upper() if len(out["ptt"]) == 1 and out["ptt"].isalnum() else "E"
+    out["voice"] = out["voice"] if out["voice"] in VOICES else "tom"
     out["volume"] = max(0, min(100, out["volume"]))
     out["radar_size"] = max(160, min(400, out["radar_size"]))
     out["rate"] = max(-10, min(10, out["rate"]))

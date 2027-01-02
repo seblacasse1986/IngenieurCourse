@@ -222,7 +222,8 @@ def main(argv=None):
             return 1
     race = Race(None, spotter=cfg["spotter"], fuel=cfg["fuel"], gaps=cfg["gaps"], strategy=cfg["strategy"], pace=cfg["pace"],
                 advice=cfg["coach"], incidents_on=cfg["incidents"], sof_on=cfg["sof"])
-    voice = Voice(a.lang, mute=a.mute, log=stamp(race), rate=cfg["rate"], volume=cfg["volume"])
+    voice = Voice(a.lang, mute=a.mute, log=stamp(race), rate=cfg["rate"], volume=cfg["volume"],
+                  voice=cfg["voice"], radio=cfg["radio"])
     race.voice = voice
     if not a.mute:
         print(f"Préparation de la voix ({voice.lang})…", flush=True)
@@ -237,6 +238,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         pass
     finally:
+        voice.close()
         if race.overlay:
             race.overlay.close()
     return 0

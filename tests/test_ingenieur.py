@@ -372,6 +372,181 @@ class PiperTest(unittest.TestCase):
                 self.assertEqual(list(array.array("h", w.readframes(3))), [500, -1000, 15000])
 
 
+class SpokenTest(unittest.TestCase):
+    def test_numbers_in_words(self):
+        from ingenieur.spoken import french
+        for raw, said in {
+            "Tu es P4": "Tu es pé quatre",
+            "Devant, Roy à 2,4 secondes": "Devant, Roy à deux virgule quatre secondes",
+            "1 minute 23 virgule 2": "une minute vingt-trois virgule deux",
+            "21 minutes, 21 tours": "vingt-et-une minutes, vingt-et-un tours",
+            "Sortie de piste, 2 x. Tu es à 14": "Sortie de piste, deux ixe. Tu es à quatorze",
+            "Force du peloton, 2450, avec 80 pilotes": "Force du peloton, deux mille quatre cent cinquante, avec quatre-vingts pilotes",
+            "numéro 07": "numéro zéro sept", "1000 et 300": "mille et trois cents", "80000": "quatre-vingt mille",
+            "Voiture à gauche": "Voiture à gauche",
+        }.items():
+            self.assertEqual(french(raw), said)
+
+    def test_no_digit_left_in_any_phrase(self):
+        from ingenieur.spoken import french
+        from ingenieur.voice import prerender_phrases
+        self.assertFalse([p for p in prerender_phrases("fr") if any(c.isdigit() for c in french(p))])
+
+
+def tone(path, rate=24000, seconds=0.5, freq=800, head=0, streaming=False):
+    """WAV : silence (head échantillons), puis un son. streaming : en-tête envoyé avant de connaître la durée."""
+    import array, math, struct, wave
+    x = array.array("h", [0] * head + [int(12000 * math.sin(2 * math.pi * freq * i / rate)) for i in range(int(rate * seconds))])
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+        w.writeframes(x.tobytes())
+    with open(path, "rb") as fh:
+        data = fh.read()
+    return data[:40] + struct.pack("<I", 2_000_000_000) + data[44:] if streaming else data
+
+
+class PocketTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+
+    def length(self, path):
+        import wave
+        with wave.open(path) as w:
+            return w.getnframes()
+
+    def test_header_silence_and_volume(self):
+        import array, wave
+        from ingenieur.pocket import write_wav
+        src, out = os.path.join(self.dir, "a.wav"), os.path.join(self.dir, "b.wav")
+        write_wav(tone(src, head=24000, streaming=True), out, 50)
+        self.assertLess(abs(self.length(out) - 12000), 3000)            # la seconde de silence est partie
+        with wave.open(out) as w:
+            self.assertLess(max(array.array("h", w.readframes(w.getnframes()))), 6100)
+        with self.assertRaises(OSError):
+            write_wav(tone(src, head=5000, seconds=0), out)
+
+    def test_download_checks_the_file(self):
+        import hashlib, pathlib
+        from ingenieur.pocket import download
+        src, out = pathlib.Path(self.dir, "a"), os.path.join(self.dir, "b")
+        src.write_bytes(b"modele")
+        with self.assertRaises(OSError):
+            download(src.as_uri(), out, "0" * 64)
+        self.assertEqual(os.listdir(self.dir), ["a"])                   # rien ne reste d'un mauvais fichier
+        download(src.as_uri(), out, hashlib.sha256(b"modele").hexdigest())
+        self.assertTrue(os.path.exists(out))
+
+    def test_radio_narrows_the_band(self):
+        import array, wave
+        from ingenieur import radio
+        src, out, level = os.path.join(self.dir, "a.wav"), os.path.join(self.dir, "b.wav"), {}
+        for freq in (60, 1000, 9000):
+            x = [math_sin(freq, i) for i in range(12000)]
+            for kind, f in (("high", radio.LOW), ("high", radio.LOW), ("low", radio.HIGH)):
+                x = radio.run(x, radio.biquad(kind, f, 24000))
+            level[freq] = max(map(abs, x[6000:]))
+        self.assertGreater(level[1000], 0.8)
+        self.assertLess(max(level[60], level[9000]), 0.15)
+        tone(src)
+        radio.apply(src, out)
+        self.assertEqual(self.length(out), self.length(src))
+        with wave.open(out) as w:
+            self.assertLessEqual(max(map(abs, array.array("h", w.readframes(99999)))), 12000)
+
+    def voice(self, **kw):
+        """Voix Estelle, avec un faux moteur et un faux Piper."""
+        from unittest import mock
+        from ingenieur import pocket, voice
+        engine = mock.Mock()
+        engine.render.side_effect = lambda text, path, volume: tone(path)
+        fake = lambda jobs, *a: [tone(j["path"]) for j in jobs]
+        for p in (mock.patch.object(pocket, "ensure", lambda v, log: v != "tom"), mock.patch.object(pocket, "Engine", lambda v: engine),
+                  mock.patch.object(voice.piper, "ensure", lambda *a: True), mock.patch.object(voice.piper, "render", fake)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.logs = []
+        return voice.Voice("fr", cache_dir=self.dir, log=self.logs.append, **kw), engine
+
+    def test_voice_choice_and_cache(self):
+        v, engine = self.voice(voice="estelle")
+        v.render(["Dégagé", "Dégagé"])
+        v.render(["Dégagé"])
+        self.assertEqual(engine.render.call_count, 1)
+        self.assertTrue(v.ready("Dégagé"))
+        tom, _ = self.voice(voice="tom")
+        self.assertEqual(tom.engine, "piper")
+        self.assertIsNone(tom.ready("Dégagé"))                          # chaque voix a ses fichiers
+        v.radio = True
+        self.assertIsNone(v.ready("Dégagé"))
+
+    def test_breakdown_falls_back_without_losing_the_spotter(self):
+        v, engine = self.voice(voice="estelle", radio=True)
+        v.render(["Voiture à gauche"])
+        ready = v.ready("Voiture à gauche")
+        engine.render.side_effect = OSError("arrêté")
+        v.render(["Encore 3 tours"])
+        self.assertEqual(v.engine, "piper")
+        self.assertTrue(v.ready("Encore 3 tours"))
+        self.assertEqual(v.ready("Voiture à gauche"), ready)            # déjà prête avec l'autre voix
+        self.assertTrue(engine.close.called)
+        self.assertEqual(len([m for m in self.logs if "voix habituelle" in m]), 1)
+
+    def test_closing_is_not_a_breakdown(self):
+        v, engine = self.voice(voice="estelle")
+
+        def killed(*a):
+            v.close()
+            raise OSError("fermé")
+        engine.render.side_effect = killed
+        v.render(["Dégagé"])
+        v.render(["Dégagé à gauche"])
+        self.assertEqual((v.engine, self.logs, engine.render.call_count), ("pocket-estelle", [], 1))
+
+    def test_engine_restarts_once(self):
+        from unittest import mock
+        from ingenieur import pocket
+        out = os.path.join(self.dir, "b.wav")
+        e = pocket.Engine("estelle")
+        e.start = mock.Mock(side_effect=lambda: setattr(e, "process", mock.Mock(poll=lambda: None)))
+        e.ask = mock.Mock(side_effect=[OSError("coupé"), tone(out)])
+        e.render("Dégagé", out)
+        self.assertEqual(e.start.call_count, 2)
+        e.ask = mock.Mock(side_effect=OSError("coupé"))
+        with self.assertRaises(OSError):
+            e.render("Dégagé", out)
+        e.close()
+        with self.assertRaises(OSError):
+            pocket.Engine.start(e)                                      # fermé : jamais relancé
+
+    def test_spotter_is_ready_before_the_start(self):
+        from unittest import mock
+        from ingenieur.voice import PHRASES, text
+        v, _ = self.voice(voice="estelle")
+        with mock.patch("ingenieur.voice.threading.Thread"):            # le reste est rendu plus tard
+            v.prerender()
+        for key in PHRASES:
+            if key.startswith(("car_", "clear_", "three_wide", "still")):
+                self.assertTrue(v.ready(text(key, "fr")), key)
+        self.assertIsNone(v.ready("Pas encore de données"))
+
+    def test_settings(self):
+        from ingenieur.pocket import VOICES
+        from ingenieur.settings import clean
+        self.assertEqual([clean({"voice": v})["voice"] for v in ("estelle", "inconnue", 3)], ["estelle", "tom", "tom"])
+        try:
+            from ingenieur import gui
+        except ImportError:
+            self.skipTest("tkinter absent")
+        self.assertEqual(set(gui.VOICES), {"tom", *VOICES})
+
+
+def math_sin(freq, i, rate=24000):
+    import math
+    return math.sin(2 * math.pi * freq * i / rate)
+
+
 YAML = """WeekendInfo:
  TrackName: test
 SessionInfo:

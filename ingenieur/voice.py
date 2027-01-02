@@ -1,4 +1,5 @@
-"""Voix : phrases en français et en anglais, rendues une fois en WAV (voix Windows SAPI), puis jouées sans délai.
+"""Voix : phrases en français et en anglais, rendues une fois en WAV (Pocket TTS, Piper ou
+voix Windows SAPI), puis jouées sans délai.
 
 Deux canaux : say_now() (spotter) coupe tout et parle tout de suite; say() (ingénieur) attend son tour.
 """
@@ -12,7 +13,7 @@ import threading
 import time
 import winsound
 
-from . import piper
+from . import piper, pocket, radio
 
 PHRASES = {
     "car_left": {"fr": "Voiture à gauche", "en": "Car left"},
@@ -293,6 +294,7 @@ PHRASES = {
     "pit_unavailable": {"fr": "Pas envoyé, iRacing n'est pas en session", "en": "Not sent, iRacing is not in session"},
 }
 CULTURES = {"fr": "fr-FR", "en": "en-US"}
+URGENT = ("car_", "clear_", "three_wide_", "still_there", "connected")      # spotter : toujours prêt avant de partir
 PRERENDER = {"fuel_laps": [{"n": n} for n in range(1, 41)]}   # nombres courants, rendus d'avance
 STALE = 10.0     # s : un message de l'ingénieur plus vieux que ça n'est plus dit
 RATE = 2         # vitesse de la voix SAPI (-10 à 10)
@@ -329,33 +331,102 @@ def installed_cultures():
 
 
 class Voice:
-    def __init__(self, lang="fr", mute=False, cache_dir=None, log=print, rate=RATE, volume=100):
+    def __init__(self, lang="fr", mute=False, cache_dir=None, log=print, rate=RATE, volume=100, voice="tom", radio=False):
         self.log, self.mute = log, mute
-        self.rate, self.volume = rate, volume
+        self.rate, self.volume, self.radio = rate, volume, radio
         self.cache = cache_dir or os.path.join(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()), "IngenieurCourse", "voice")
         os.makedirs(self.cache, exist_ok=True)
         self.lang = lang
-        self.engine = "sapi"
-        if not mute and piper.ensure(lang, log):   # voix neuronale hors ligne (français)
-            self.engine = "piper"
+        self.engine, self.spare = "sapi", None     # spare : moteur d'avant une panne, pour ses phrases déjà prêtes
+        self.pocket, self.lock, self.closed = None, threading.Lock(), False
+        if not mute and lang == "fr" and pocket.ensure(voice, log):      # voix choisie dans les réglages
+            self.pocket, self.engine = pocket.Engine(voice), f"pocket-{voice}"
         elif not mute:
-            have = installed_cultures()
-            if CULTURES[lang] not in have:
-                fallback = next((l for l, c in CULTURES.items() if c in have), None)
-                self.log(f"[voix] aucune voix {CULTURES[lang]} installée sur Windows"
-                         + (f" : on parle en {fallback}" if fallback else ""))
-                self.lang = fallback or lang
+            self.use_default()
         self.queue = queue.Queue()
         threading.Thread(target=self._worker, daemon=True).start()
 
+    def use_default(self):
+        """Piper (Tom) en français, sinon une voix de Windows."""
+        if piper.ensure(self.lang, self.log):
+            self.engine = "piper"
+            return
+        self.engine = "sapi"
+        have = installed_cultures()
+        if CULTURES[self.lang] not in have:
+            fallback = next((l for l, c in CULTURES.items() if c in have), None)
+            self.log(f"[voix] aucune voix {CULTURES[self.lang]} installée sur Windows"
+                     + (f" : on parle en {fallback}" if fallback else ""))
+            self.lang = fallback or self.lang
+
+    def close(self):
+        """Fin de l'application : plus rien n'est rendu."""
+        self.closed = True
+        if self.pocket:
+            self.pocket.close()
+
     # --- rendu -----------------------------------------------------------------
-    def path(self, phrase):
-        h = hashlib.sha1(f"{self.engine}|{CULTURES[self.lang]}|{self.rate}|{self.volume}|{phrase}".encode()).hexdigest()[:16]
+    def path(self, phrase, engine=None):
+        effect = "|radio" if self.radio else ""
+        h = hashlib.sha1(f"{engine or self.engine}|{CULTURES[self.lang]}|{self.rate}|{self.volume}{effect}|{phrase}"
+                         .encode()).hexdigest()[:16]
         return os.path.join(self.cache, h + ".wav")
 
+    def ready(self, phrase):
+        """Fichier déjà rendu (au besoin par le moteur d'avant une panne), ou None."""
+        paths = [self.path(phrase, e) for e in (self.engine, self.spare) if e]
+        return next((p for p in paths if os.path.exists(p)), None)
+
     def render(self, phrases):
-        jobs = [{"text": p, "path": self.path(p)} for p in dict.fromkeys(phrases) if not os.path.exists(self.path(p))]
-        if not jobs or self.mute:
+        """Rend les phrases manquantes : d'abord dans un dossier à part, pour ne jamais jouer un fichier incomplet."""
+        todo = [p for p in dict.fromkeys(phrases) if not os.path.exists(self.path(p))]
+        if not todo or self.mute or self.closed:
+            return
+        engine = self.engine
+        with tempfile.TemporaryDirectory(dir=self.cache) as tmp:
+            jobs = [{"text": p, "path": os.path.join(tmp, f"{i}.wav")} for i, p in enumerate(todo)]
+            try:
+                self.synthesize(jobs)
+            except pocket.ERRORS as e:
+                if self.closed:
+                    return
+                self.fall_back(engine, e)
+                engine = self.engine
+                self.synthesize(jobs)
+            for job in jobs:
+                if os.path.exists(job["path"]):
+                    self.finish(job["path"], self.path(job["text"], engine))
+
+    def finish(self, src, dest):
+        if self.radio:
+            try:
+                radio.apply(src, src + ".radio")
+                src += ".radio"
+            except ValueError:            # format inattendu : sans l'effet
+                pass
+        try:
+            os.replace(src, dest)
+        except PermissionError:           # rendu en même temps par un autre fil, et en train de jouer
+            pass
+
+    def fall_back(self, failed, error):
+        """Pocket TTS en panne en pleine course : l'ingénieur continue avec la voix habituelle."""
+        with self.lock:
+            if self.engine != failed:     # l'autre fil s'en est déjà occupé
+                return
+            self.log(f"[voix] Pocket TTS ne répond plus ({error}) : on continue avec la voix habituelle")
+            self.pocket.close()
+            self.spare = failed
+            self.use_default()
+
+    def synthesize(self, jobs):
+        if self.engine.startswith("pocket"):
+            for j in jobs:
+                with self.lock:
+                    if self.engine.startswith("pocket"):
+                        self.pocket.render(j["text"], j["path"], self.volume)
+                        continue
+                raise OSError("voix changée")
             return
         if self.engine == "piper":
             return piper.render(jobs, self.lang, self.rate, self.volume)
@@ -372,19 +443,31 @@ class Voice:
     def prerender(self):
         phrases = prerender_phrases(self.lang)
         t0 = time.time()
+        if self.engine.startswith("pocket"):      # une phrase à la fois : le spotter d'abord, le reste en roulant
+            self.render([text(k, self.lang) for k in PHRASES if k.startswith(URGENT)])
+            threading.Thread(target=self._prerender_rest, args=(phrases,), daemon=True).start()
+            return time.time() - t0
         self.render(phrases)
         missing = [p for p in phrases if not os.path.exists(self.path(p))]
         if missing and not self.mute:
             self.log(f"[voix] {len(missing)} phrases non rendues (voix Windows indisponible?)")
         return time.time() - t0
 
+    def _prerender_rest(self, phrases):
+        for p in phrases:
+            if not self.engine.startswith("pocket"):      # panne entre-temps : Piper rend tout d'un coup
+                return self.render(phrases)
+            self.render([p])
+            time.sleep(0.05)              # laisse passer une phrase demandée entre-temps
+
     # --- parole ----------------------------------------------------------------
     def say_now(self, key, **params):
         """Spotter : coupe ce qui joue et parle tout de suite."""
         phrase = text(key, self.lang, **params)
         self.log(f"[spotter] {phrase}")
-        if not self.mute and os.path.exists(self.path(phrase)):
-            winsound.PlaySound(self.path(phrase), winsound.SND_FILENAME | winsound.SND_ASYNC)
+        path = None if self.mute else self.ready(phrase)
+        if path:
+            winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC)
 
     def say(self, key, **params):
         """Ingénieur : attend que le canal soit libre."""
@@ -397,9 +480,10 @@ class Voice:
         while True:
             t, phrase = self.queue.get()
             self.render([phrase])
-            while time.time() - t < STALE:
+            path = self.ready(phrase)
+            while path and time.time() - t < STALE:
                 try:   # SND_NOSTOP : ne coupe pas le spotter; échoue si un son joue déjà → on réessaie
-                    winsound.PlaySound(self.path(phrase), winsound.SND_FILENAME | winsound.SND_NOSTOP)
+                    winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_NOSTOP)
                     break
                 except RuntimeError:
                     time.sleep(0.2)

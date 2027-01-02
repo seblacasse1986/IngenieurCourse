@@ -13,6 +13,7 @@ Spotter et ingénieur de course à la voix, en français ou en anglais, avec com
 - **Classement en essais et en qualif** : ta position, celle des autres pilotes et les écarts « au classement » suivent le meilleur tour de chacun dans la séance, par catégorie.
 - **Rythme et pilotage** : annonce ton meilleur tour, et si tes temps s'améliorent ou se dégradent (3 derniers tours propres contre les 3 d'avant). Quand ça se dégrade, il dit où. Sur demande, les deux freinages où tu perds le plus et quoi changer : freiner plus tard ou plus tôt, moins fort mais plus longtemps, reprendre les gaz plus tôt, garder plus de vitesse. Il te compare à tes propres meilleurs passages. Le numéro du virage vient en premier (« Virage 5 : freine 10 mètres plus tard »). Après ton passage, il dit si le conseil a été suivi et quoi corriger, trois passages au plus. iRacing ne donne pas la place des virages : les numéros sont déduits de ta trajectoire et peuvent différer des numéros officiels sur certains circuits. `python -m ingenieur.coach` reprend tes records dans tes télémétries.
 - **Radar** : petite fenêtre transparente par-dessus le jeu, à cocher dans `parametres.bat` (désactivée au départ; bouton « Placer » pour la glisser où tu veux, et taille au choix). Montre les voitures à moins de 20 m devant et derrière; se cache quand il n'y a personne et aux puits. iRacing ne donne pas la place des voitures en largeur : une voiture devant ou derrière est dessinée au centre, et passe à gauche ou à droite une fois à ta hauteur. iRacing doit être en mode fenêtré ou sans bordure; pas visible en VR.
+- **Voix** : en français, Tom (Piper) ou, plus naturelles, Estelle, Javert, Charles et Alba (Pocket TTS), au choix dans `parametres.bat`, avec un effet radio à cocher. Tout est hors ligne; Pocket TTS se télécharge au premier choix (~235 Mo). Le curseur « Vitesse » n'agit que sur Tom et les voix Windows. En cas de panne, l'ingénieur continue avec Tom.
 - **Commandes vocales** : tiens la touche **E** (bip), pose ta question, relâche. L'application n'écoute que pendant l'appui : tu peux parler à tes amis avec une autre touche sans la déranger. Reconnaissance hors ligne (Vosk), limitée à la liste de commandes :
 
   Dans `parametres.bat` : choix du micro, bouton « Tester » (niveau et phrase comprise), et « Garder les phrases non comprises » (désactivé au départ; enregistrées sur ton PC seulement, 200 au plus). Les 0,4 s d'avant l'appui sont gardées en mémoire, pour ne pas perdre le premier mot. Une question presque exacte est acceptée; un réglage (arrêt, pluie, conseils) demande la phrase exacte. Le tableau donne les phrases principales; la liste complète est dans « Voir toutes les commandes vocales ».
@@ -76,7 +77,11 @@ Les réglages (langue, touche du push-to-talk, commandes vocales, spotter, annon
 
 La télémétrie en mémoire doit être activée dans iRacing (`irsdkEnableMem=1` dans `Documents\iRacing\app.ini`, c'est le cas par défaut).
 
+## Voix : crédits
+
+Pocket TTS, de Kyutai : programme sous licence MIT, modèle sous CC BY 4.0. Voix de [kyutai/tts-voices](https://huggingface.co/kyutai/tts-voices) : Estelle et Javert (CC0), Charles (VCTK, CC BY 4.0), Alba (Alba MacKenna; voir la page des voix pour sa licence).
+
 ## Limites connues
 
 - Les fichiers `.ibt` ne contiennent que la voiture du pilote : le spotter (`CarLeftRight`) ne se teste qu'en direct ou par les tests unitaires.
-- Sans voix française installée dans Windows, la voix parle anglais (prochain incrément : voix française).
+- Sans accès à Internet au premier lancement, la voix française ne peut pas se télécharger : sans voix française dans Windows non plus, la voix parle anglais.
